@@ -69,7 +69,7 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
     }
 
     override fun onResume(owner: LifecycleOwner) {
-        super.onResume()
+        super<GLSurfaceView>.onResume()
     }
 
     override fun onPause(owner: LifecycleOwner) {
@@ -78,7 +78,7 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
 
     private fun pauseRenderer() {
         queueEvent { renderer.release() }
-        super.onPause()
+        super<GLSurfaceView>.onPause()
     }
 
     private inner class MilkdropRenderer : GLSurfaceView.Renderer {
