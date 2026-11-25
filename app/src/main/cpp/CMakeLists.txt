@@ -15,11 +15,7 @@ FetchContent_Declare(projectm_upstream
 FetchContent_MakeAvailable(projectm_upstream)
 
 add_library(lumen_milkdrop SHARED MilkdropBridge.cpp)
-# Android Gradle Plugin packages shared libraries from its ABI-specific output directory.
-if(ANDROID AND CMAKE_LIBRARY_OUTPUT_DIRECTORY)
-    set_target_properties(lumen_milkdrop PROPERTIES
-        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}"
-    )
-endif()
+# System.loadLibrary uses this name in every build variant.
+set_target_properties(lumen_milkdrop PROPERTIES DEBUG_POSTFIX "")
 target_compile_features(lumen_milkdrop PRIVATE cxx_std_17)
 target_link_libraries(lumen_milkdrop PRIVATE projectM GLESv3 log)
