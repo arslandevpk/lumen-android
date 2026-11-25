@@ -18,9 +18,12 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 
-/** HSV colour wheel: angle = hue, radius = saturation. Drag or tap to pick. */
+/**
+ * HSV colour wheel: angle = hue, radius = saturation.
+ * Drag to pick (colour applies live). A tap closes the wheel and keeps the colour already picked.
+ */
 @Composable
-fun ColorWheel(color: Color, onPick: (Color) -> Unit, modifier: Modifier = Modifier) {
+fun ColorWheel(color: Color, onPick: (Color) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(color.toArgb(), hsv)
     val hueColors = remember {
@@ -37,7 +40,7 @@ fun ColorWheel(color: Color, onPick: (Color) -> Unit, modifier: Modifier = Modif
                 )
             }
             .pointerInput(Unit) {
-                detectTapGestures { onPick(pickAt(it, size.width.toFloat(), size.height.toFloat())) }
+                detectTapGestures(onTap = { onClose() })
             }
     ) {
         val c = Offset(size.width / 2f, size.height / 2f)

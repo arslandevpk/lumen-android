@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -112,10 +113,13 @@ fun VisualizerScreen(
     var band by rememberSaveable { mutableStateOf(0) }
     var sens by rememberSaveable { mutableStateOf(1f) }
     var showFft by remember { mutableStateOf(false) }
+    var wheelOpen by rememberSaveable { mutableStateOf(false) }
 
     var intro by remember { mutableStateOf(true) }
     var activity by remember { mutableStateOf(0) }
     var chrome by remember { mutableStateOf(true) }
+    // null = automatic (fades after 3.2 s); true/false = set by the last tap on the visualiser.
+    var pinned by remember { mutableStateOf<Boolean?>(null) }
     var playing by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
     var time by remember { mutableStateOf(0 to 0) }
@@ -151,20 +155,17 @@ fun VisualizerScreen(
         }
     }
 
-    val showChrome = chrome || error != null
+    val showChrome = pinned ?: (chrome || error != null)
 
     Box(
         Modifier
             .fillMaxSize()
             .background(BG)
             .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent()
-                        activity++
-                        intro = false
-                    }
-                }
+                detectTapGestures(onTap = {
+                    intro = false
+                    pinned = !showChrome
+                })
             }
     ) {
         // Windowed view is zoomed out; fullscreen fills the screen.
@@ -232,6 +233,7 @@ fun VisualizerScreen(
                     .clip(RoundedCornerShape(28.dp))
                     .background(SURFACE.copy(alpha = 0.94f))
                     .border(1.dp, BORDER, RoundedCornerShape(28.dp))
+                    .pointerInput(Unit) { detectTapGestures { } }
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -285,14 +287,26 @@ fun VisualizerScreen(
                 if (themeId == "custom") {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ColorWheel(
-                            color = Color(bandInt(band)),
-                            onPick = { c ->
-                                val v = c.toArgb()
-                                when (band) { 0 -> lowC = v; 1 -> midC = v; else -> highC = v }
-                            },
-                            modifier = Modifier.size(132.dp),
-                        )
+                        if (wheelOpen) {
+                            ColorWheel(
+                                color = Color(bandInt(band)),
+                                onPick = { c ->
+                                    val v = c.toArgb()
+                                    when (band) { 0 -> lowC = v; 1 -> midC = v; else -> highC = v }
+                                },
+                                onClose = { wheelOpen = false },
+                                modifier = Modifier.size(132.dp),
+                            )
+                        } else {
+                            Box(
+                                Modifier.size(56.dp).clip(CircleShape)
+                                    .background(Color(bandInt(band)))
+                                    .border(2.dp, FG, CircleShape)
+                                    .clickable(role = Role.Button, onClickLabel = "Open colour wheel") {
+                                        wheelOpen = true
+                                    }
+                            )
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("Lows", "Mids", "Highs").forEachIndexed { i, label ->
                                 Row(
