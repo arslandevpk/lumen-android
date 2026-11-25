@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         pickDisplayMode()
         engine = AudioEngine(applicationContext)
+        engine.onStatus = { msg -> runOnUiThread { error = msg } }
         savedInstanceState?.let {
             selected = runCatching { AudioSource.valueOf(it.getString("sel") ?: "") }
                 .getOrDefault(AudioSource.DEMO)

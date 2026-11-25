@@ -13,6 +13,7 @@ import android.media.projection.MediaProjection
 import android.net.Uri
 import android.util.Log
 import com.lumen.viz.model.AudioSource
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -188,28 +189,53 @@ class AudioEngine(private val context: Context) {
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(RATE)
-            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
             .build()
         return AudioRecord.Builder()
             .setAudioPlaybackCaptureConfig(config)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(MAX_FFT * 16)
+            .setBufferSizeInBytes(MAX_FFT * 32)
             .build()
     }
+
+    /** Message for the UI from the capture thread, or null to clear it. */
+    @Volatile var onStatus: ((String?) -> Unit)? = null
 
     private fun startRecord(rec: AudioRecord) {
         record = rec
         running = true
+        val ch = rec.format.channelCount.coerceAtLeast(1)
+        val internal = source == AudioSource.INTERNAL
         rec.startRecording()
         thread = Thread {
-            val buf = ShortArray(MAX_FFT)
+            val buf = ShortArray(MAX_FFT * 2)
+            var lastSound = System.currentTimeMillis()
+            var warned = false
             while (running) {
                 val n = fftSize
-                val r = rec.read(buf, 0, n)
-                if (r > 0) {
-                    synchronized(lock) {
-                        for (i in 0 until r) latest[i] = buf[i] / 32768f
+                val r = rec.read(buf, 0, n * ch)
+                if (r < 0) {
+                    Log.e(TAG, "AudioRecord.read failed: $r")
+                    onStatus?.invoke("Capture stopped (error $r). Try Internal again.")
+                    break
+                }
+                if (r == 0) continue
+                val frames = r / ch
+                var peak = 0
+                synchronized(lock) {
+                    for (i in 0 until min(frames, n)) {
+                        val v = buf[i * ch].toInt()   // left channel of the stereo frame
+                        latest[i] = v / 32768f
+                        if (abs(v) > peak) peak = abs(v)
                     }
+                }
+                if (peak > 40) {
+                    lastSound = System.currentTimeMillis()
+                    if (warned) { warned = false; onStatus?.invoke(null) }
+                } else if (internal && !warned && System.currentTimeMillis() - lastSound > 4000) {
+                    warned = true
+                    Log.w(TAG, "internal capture silent for 4s")
+                    onStatus?.invoke("No internal audio captured. Play music in an app that allows capture.")
                 }
             }
         }.apply { isDaemon = true; start() }
