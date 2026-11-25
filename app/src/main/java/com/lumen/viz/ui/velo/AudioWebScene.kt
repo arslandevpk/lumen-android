@@ -50,7 +50,7 @@ class AudioWebScene : GlScene {
                 float radius = length(p);
                 float halo = 1.0 - smoothstep(0.14, 1.0, radius);
                 float core = 1.0 - smoothstep(0.15, 0.39, radius);
-                fragColor = vec4((u_color * halo * 0.72 + vec3(1.58) * core) * u_dim, 1.0);
+                fragColor = vec4((u_color * halo * 1.12 + vec3(2.05) * core) * u_dim, 1.0);
             }
         """
     }
@@ -151,7 +151,7 @@ class AudioWebScene : GlScene {
 
         // Draw lines
         GLES20.glUniform1i(uIsPoint, 0)
-        GLES20.glUniform3f(uColor, 0.15f + mid * 0.26f, 0.24f + mid * 0.22f, 0.54f + mid * 0.38f)
+        GLES20.glUniform3f(uColor, 0.46f + mid * 0.36f, 0.065f + mid * 0.11f, 0.72f + mid * 0.27f)
         GLES20.glEnableVertexAttribArray(aPos)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vertexBuffer)
         GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, (lineCount * 2) * 8, lineBuffer, GLES20.GL_STREAM_DRAW)
@@ -160,7 +160,7 @@ class AudioWebScene : GlScene {
 
         // Draw points
         GLES20.glUniform1i(uIsPoint, 1)
-        GLES20.glUniform3f(uColor, 0.51f + high * 0.31f, 0.67f - high * 0.26f, 1.22f)
+        GLES20.glUniform3f(uColor, 1.15f + high * 0.48f, 0.085f + high * 0.10f, 1.68f)
         GLES20.glUniform1f(uPointSize, POINT_SIZE + high * 10.0f)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vertexBuffer)
         GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, (POINTS_COUNT) * 8, pointBuffer, GLES20.GL_STREAM_DRAW)

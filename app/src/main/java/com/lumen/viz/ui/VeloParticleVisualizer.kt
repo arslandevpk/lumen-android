@@ -23,6 +23,9 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.lumen.viz.audio.Frame
 import com.lumen.viz.model.VizMode
 import com.lumen.viz.ui.velo.AudioWebScene
+import com.lumen.viz.ui.velo.IntroLogoScene
+import kotlin.math.exp
+import kotlin.math.sin
 import com.lumen.viz.ui.velo.PostProcessor
 import com.lumen.viz.ui.velo.StarscapeScene
 import java.util.concurrent.atomic.AtomicReference
@@ -31,6 +34,11 @@ import javax.microedition.khronos.opengles.GL10
 
 @Composable
 internal fun VeloParticleVisualizer(mode: VizMode, frame: Frame, frameTimeMs: Long, modifier: Modifier) {
+    VeloParticleSurface(mode, frame, frameTimeMs, modifier)
+}
+
+@Composable
+internal fun VeloParticleSurface(mode: VizMode?, frame: Frame?, frameTimeMs: Long, modifier: Modifier) {
     key(mode) {
         var failed by remember { mutableStateOf(false) }
         Box(modifier, contentAlignment = Alignment.Center) {
@@ -44,9 +52,11 @@ internal fun VeloParticleVisualizer(mode: VizMode, frame: Frame, frameTimeMs: Lo
     }
 }
 
+private val EMPTY_BANDS = FloatArray(0)
+
 private class VeloParticleView(
     context: Context,
-    private val mode: VizMode,
+    private val mode: VizMode?,
     private val onFailure: () -> Unit,
 ) : GLSurfaceView(context), DefaultLifecycleObserver {
     private data class Input(val bands: FloatArray, val intensity: Float, val timeMs: Long)
@@ -60,13 +70,14 @@ private class VeloParticleView(
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
-    fun submit(frame: Frame, timeMs: Long) {
+    fun submit(frame: Frame?, timeMs: Long) {
+        val bars = frame?.bars ?: EMPTY_BANDS
         val bands = FloatArray(3)
-        for (i in frame.bars.indices) {
-            val group = i * bands.size / frame.bars.size
-            bands[group] = maxOf(bands[group], frame.bars[i])
+        for (i in bars.indices) {
+            val group = i * bands.size / bars.size
+            bands[group] = maxOf(bands[group], bars[i])
         }
-        latest.set(Input(bands, frame.intensity, timeMs))
+        latest.set(Input(bands, frame?.intensity ?: 0f, timeMs))
         requestRender()
     }
 
@@ -87,6 +98,8 @@ private class VeloParticleView(
 
     private inner class ParticleRenderer : GLSurfaceView.Renderer {
         private lateinit var scene: com.lumen.viz.ui.velo.GlScene
+        private val introScene = if (mode == null) IntroLogoScene() else null
+        private val label = mode?.label ?: "Lumen intro"
         private val postProcessor = PostProcessor()
         private var startMs: Long? = null
         private var ready = false
@@ -98,8 +111,12 @@ private class VeloParticleView(
             startMs = null
             reportedFrame = false
             renderSafely {
-                scene = if (mode == VizMode.CONSTELLATION) AudioWebScene() else StarscapeScene()
-                scene.onCreated()
+                if (introScene != null) {
+                    introScene.onCreated()
+                } else {
+                    scene = if (mode == VizMode.CONSTELLATION) AudioWebScene() else StarscapeScene()
+                    scene.onCreated()
+                }
                 postProcessor.onCreated()
                 ready = true
             }
@@ -110,7 +127,9 @@ private class VeloParticleView(
             this.height = height.coerceAtLeast(1)
             if (!ready) return
             renderSafely {
-                scene.onResize(this.width, this.height, this.width.toFloat() / this.height)
+                val aspect = this.width.toFloat() / this.height
+                if (introScene != null) introScene.onResize(this.width, this.height, aspect)
+                else scene.onResize(this.width, this.height, aspect)
                 postProcessor.resize(this.width, this.height)
             }
         }
@@ -128,18 +147,40 @@ private class VeloParticleView(
                 }
                 GLES20.glClearColor(0f, 0f, 0f, 1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-                scene.draw(input.bands, input.intensity, timeSec, 1f)
-                if (postProcessor.isReady) {
-                    postProcessor.present(1.30f + 1.05f * input.intensity, 1.04f + 0.14f * input.intensity,
-                        0f, 1.10f, 1f, 1f, 1f)
+                if (introScene != null) {
+                    drawIntro(introScene, input.timeMs / 1000f)
+                    if (postProcessor.isReady) postProcessor.present(1.5f, 1f, 0f, 1f, 1f, 1f, 1f)
+                } else {
+                    scene.draw(input.bands, input.intensity, timeSec, 1f)
+                    if (postProcessor.isReady) {
+                        val constellation = mode == VizMode.CONSTELLATION
+                        val bloom = if (constellation) 2.05f else 1.30f
+                        postProcessor.present(bloom + 1.05f * input.intensity, 1.04f + 0.14f * input.intensity,
+                            0f, 1.10f, 1f, 1f, 1f)
+                    }
                 }
                 if (!reportedFrame) {
                     val error = GLES20.glGetError()
                     check(error == GLES20.GL_NO_ERROR) { "OpenGL error 0x${error.toString(16)}" }
                     reportedFrame = true
-                    Log.i("LumenParticles", "${mode.label} rendered its first frame")
+                    Log.i("LumenParticles", "$label rendered its first frame")
                 }
             }
+        }
+
+        private fun drawIntro(intro: IntroLogoScene, elapsed: Float) {
+            val ignite = 1.1f
+            val shatter = 2.1f
+            val raw = (elapsed / ignite).coerceIn(0f, 1f)
+            val inv = 1f - raw
+            val disperse = ((elapsed - shatter) / 1.2f).coerceIn(0f, 1f)
+            val hold = if (elapsed < ignite) 0f else 1f - disperse
+            val intensity = when {
+                elapsed < ignite -> raw
+                elapsed < shatter -> 1f + 0.10f * sin(elapsed * 3f)
+                else -> (1f - disperse) * (1f + 0.7f * exp(-disperse * 5f))
+            }
+            intro.draw(1f - inv * inv * inv, hold, disperse, intensity, elapsed)
         }
 
         private inline fun renderSafely(draw: () -> Unit) {
@@ -147,7 +188,7 @@ private class VeloParticleView(
                 draw()
             } catch (error: RuntimeException) {
                 ready = false
-                Log.e("LumenParticles", "${mode.label} rendering failed", error)
+                Log.e("LumenParticles", "$label rendering failed", error)
                 post { onFailure() }
             }
         }

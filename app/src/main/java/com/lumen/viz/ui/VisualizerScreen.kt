@@ -200,9 +200,10 @@ fun VisualizerScreen(
             scaleX = z
             scaleY = z
         }
-        when (mode) {
-            VizMode.REFLECTIONS -> MilkdropVisualizer(frame.milkdropAudio, visualizerModifier)
-            VizMode.CONSTELLATION, VizMode.STARFIELD ->
+        when {
+            intro -> LumenIntro(introElapsedMs, Modifier.fillMaxSize())
+            mode == VizMode.REFLECTIONS -> MilkdropVisualizer(frame.milkdropAudio, visualizerModifier)
+            mode == VizMode.CONSTELLATION || mode == VizMode.STARFIELD ->
                 VeloParticleVisualizer(mode, frame, frameTimeMs, visualizerModifier)
             else -> VisualizerCanvas(frame, mode, theme, visualizerModifier)
         }
@@ -384,14 +385,6 @@ fun VisualizerScreen(
                     }
                 }
             }
-        }
-
-        AnimatedVisibility(
-            visible = intro,
-            modifier = Modifier.fillMaxSize(),
-            exit = fadeOut(),
-        ) {
-            LumenIntro(introElapsedMs, Modifier.fillMaxSize())
         }
 
         if (showFft) {
