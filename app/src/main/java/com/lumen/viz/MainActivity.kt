@@ -1,6 +1,7 @@
 package com.lumen.viz
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -21,6 +22,7 @@ import com.lumen.viz.audio.AudioEngine
 import com.lumen.viz.audio.ProjectionService
 import com.lumen.viz.model.AudioSource
 import com.lumen.viz.ui.VisualizerScreen
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
 
@@ -28,7 +30,9 @@ class MainActivity : ComponentActivity() {
     private var error by mutableStateOf<String?>(null)
     private var selected by mutableStateOf(AudioSource.DEMO)
     private var fileName by mutableStateOf<String?>(null)
+    private var fileUri: Uri? = null
     private var fullscreen by mutableStateOf(false)
+    private var fftSize by mutableStateOf(1024)
     private var pending: AudioSource? = null
 
     private val micPermission = registerForActivityResult(
@@ -49,6 +53,10 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {}
+            fileUri = uri
             fileName = displayName(uri)
             selected = AudioSource.FILE
             error = engine.start(AudioSource.FILE, uri)
@@ -75,8 +83,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, true)
+        pickDisplayMode()
         engine = AudioEngine(applicationContext)
+        savedInstanceState?.let {
+            selected = runCatching { AudioSource.valueOf(it.getString("sel") ?: "") }
+                .getOrDefault(AudioSource.DEMO)
+            fileName = it.getString("fname")
+            fileUri = it.getString("uri")?.let { s -> Uri.parse(s) }
+            fullscreen = it.getBoolean("fs")
+            fftSize = it.getInt("fft", 1024)
+        }
+        engine.setFftSize(fftSize)
         setContent {
             MaterialTheme {
                 VisualizerScreen(
@@ -85,19 +102,67 @@ class MainActivity : ComponentActivity() {
                     selected = selected,
                     fileName = fileName,
                     fullscreen = fullscreen,
+                    fftSize = fftSize,
                     onSource = ::choose,
                     onPlayPause = { engine.togglePlay() },
                     onSeek = { engine.seekRatio(it) },
                     onFullscreen = ::toggleFullscreen,
+                    onFftSize = { n ->
+                        fftSize = n
+                        engine.setFftSize(n)
+                    },
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyFullscreen()
+        // Re-establish audio after the app was away, keeping the same source.
+        if (!engine.isLive()) {
+            when (selected) {
+                AudioSource.MIC -> if (hasMic()) error = engine.start(AudioSource.MIC)
+                AudioSource.FILE -> fileUri?.let { error = engine.start(AudioSource.FILE, it) }
+                else -> Unit
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyFullscreen()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("sel", selected.name)
+        outState.putString("fname", fileName)
+        outState.putString("uri", fileUri?.toString())
+        outState.putBoolean("fs", fullscreen)
+        outState.putInt("fft", fftSize)
     }
 
     override fun onDestroy() {
         engine.stop()
         super.onDestroy()
     }
+
+    /** Request 1264x2780 at 90 Hz, the closest mode the panel offers. */
+    private fun pickDisplayMode() {
+        val d = display ?: return
+        val best = d.supportedModes
+            .filter {
+                (it.physicalWidth == 1264 && it.physicalHeight == 2780) ||
+                    (it.physicalWidth == 2780 && it.physicalHeight == 1264)
+            }
+            .minByOrNull { abs(it.refreshRate - 90f) } ?: return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+    }
+
+    private fun hasMic() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
 
     private fun choose(src: AudioSource) {
         if (src == selected && src != AudioSource.DEMO) {
@@ -108,9 +173,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val needsMic = src == AudioSource.MIC || src == AudioSource.INTERNAL
-        if (needsMic && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
+        if (needsMic && !hasMic()) {
             pending = src
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
             return
@@ -131,13 +194,15 @@ class MainActivity : ComponentActivity() {
 
     private fun toggleFullscreen() {
         fullscreen = !fullscreen
+        applyFullscreen()
+    }
+
+    private fun applyFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, !fullscreen)
         val c = WindowInsetsControllerCompat(window, window.decorView)
-        if (fullscreen) {
-            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            c.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            c.show(WindowInsetsCompat.Type.systemBars())
-        }
+        c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (fullscreen) c.hide(WindowInsetsCompat.Type.systemBars())
+        else c.show(WindowInsetsCompat.Type.systemBars())
     }
 
     private fun displayName(uri: Uri): String {

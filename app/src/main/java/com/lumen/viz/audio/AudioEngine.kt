@@ -11,10 +11,12 @@ import android.media.MediaRecorder
 import android.media.audiofx.Visualizer
 import android.media.projection.MediaProjection
 import android.net.Uri
+import android.util.Log
 import com.lumen.viz.model.AudioSource
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 data class Frame(val bars: FloatArray, val wave: FloatArray)
@@ -22,20 +24,26 @@ data class Frame(val bars: FloatArray, val wave: FloatArray)
 class AudioEngine(private val context: Context) {
 
     companion object {
-        const val N = 1024          // FFT / capture size
+        const val MAX_FFT = 2048
         const val BARS = 48
         const val WAVE = 256
+        val FFT_OPTIONS = intArrayOf(512, 1024, 2048)
         private const val RATE = 44100
-        // Same mapping as the web AnalyserNode: minDecibels -92, maxDecibels -18, smoothing 0.8.
+        private const val TAG = "Lumen"
+        // Same mapping as the web AnalyserNode: minDecibels -92, maxDecibels -18.
         private const val MIN_DB = -92f
         private const val MAX_DB = -18f
+        // Fast attack so bars follow the beat; slower release so they fall smoothly.
         private const val ATTACK = 0.6f
         private const val RELEASE = 0.15f
     }
 
+    @Volatile var fftSize = 1024
+        private set
+
     private val lock = Any()
-    private var latest = FloatArray(N)
-    private val smooth = FloatArray(N / 2)
+    private val latest = FloatArray(MAX_FFT)
+    private val smooth = FloatArray(MAX_FFT / 2)
     @Volatile private var running = false
     @Volatile private var source = AudioSource.DEMO
     @Volatile private var idle = false
@@ -44,16 +52,16 @@ class AudioEngine(private val context: Context) {
     private var thread: Thread? = null
     private var player: MediaPlayer? = null
     private var viz: Visualizer? = null
-    private val fileFft = ByteArray(N)
-    private val fileWave = ByteArray(N)
+    private val fileFft = ByteArray(MAX_FFT)
+    private val fileWave = ByteArray(MAX_FFT)
 
-    /** Returns null on success, or an error message for the UI. */
     /** Silent state: no audio flowing, so bars sit at zero. */
     fun goIdle() {
         stop()
         idle = true
     }
 
+    /** Returns null on success, or an error message for the UI. */
     fun start(src: AudioSource, fileUri: Uri? = null): String? {
         val err = startSource(src, fileUri)
         idle = err != null
@@ -81,8 +89,9 @@ class AudioEngine(private val context: Context) {
                 }
             }
         } catch (e: Exception) {
+            Log.e(TAG, "start $src failed", e)
             stop()
-            "Could not start: ${e.message}"
+            "Could not start $src: ${e.javaClass.simpleName}: ${e.message}"
         }
     }
 
@@ -103,7 +112,15 @@ class AudioEngine(private val context: Context) {
         synchronized(lock) { latest.fill(0f) }
     }
 
+    /** Applies immediately to mic/internal, and rebuilds the file visualizer if one is playing. */
+    fun setFftSize(n: Int) {
+        fftSize = n.coerceIn(128, MAX_FFT)
+        if (source == AudioSource.FILE && player != null) rebuildVisualizer()
+    }
+
     // ---- file playback controls (used by the transport bar) -----------------
+
+    fun isLive(): Boolean = record != null || player != null
 
     fun isPlaying(): Boolean = try { player?.isPlaying == true } catch (_: Exception) { false }
 
@@ -132,7 +149,6 @@ class AudioEngine(private val context: Context) {
 
     // ---- per-frame output ---------------------------------------------------
 
-    /** Called once per display frame. Falls back to the synth like the web version. */
     fun frame(nowMs: Long, sens: Float): Frame =
         if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
         else render(nowMs, sens)
@@ -140,9 +156,10 @@ class AudioEngine(private val context: Context) {
     private fun render(nowMs: Long, sens: Float): Frame = when (source) {
         AudioSource.DEMO -> synthFrame(nowMs, sens)
         AudioSource.MIC, AudioSource.INTERNAL -> {
-            val s = synchronized(lock) { latest.copyOf() }
+            val n = fftSize
+            val s = synchronized(lock) { latest.copyOf(n) }
             val mags = smoothed(Fft.magnitudes(s))
-            Frame(barsFrom(toBytes(mags), sens), waveFrom(s))
+            Frame(barsFrom(toBytes(mags), sens), waveFrom(s, n))
         }
         AudioSource.FILE -> if (isPlaying()) fileFrame(sens) else synthFrame(nowMs, sens)
     }
@@ -157,7 +174,7 @@ class AudioEngine(private val context: Context) {
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         return AudioRecord(
             MediaRecorder.AudioSource.MIC, RATE, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, maxOf(min, N * 4)
+            AudioFormat.ENCODING_PCM_16BIT, maxOf(min, MAX_FFT * 4)
         )
     }
 
@@ -176,7 +193,7 @@ class AudioEngine(private val context: Context) {
         return AudioRecord.Builder()
             .setAudioPlaybackCaptureConfig(config)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(N * 4 * 4)
+            .setBufferSizeInBytes(MAX_FFT * 16)
             .build()
     }
 
@@ -185,9 +202,10 @@ class AudioEngine(private val context: Context) {
         running = true
         rec.startRecording()
         thread = Thread {
-            val buf = ShortArray(N)
+            val buf = ShortArray(MAX_FFT)
             while (running) {
-                val r = rec.read(buf, 0, N)
+                val n = fftSize
+                val r = rec.read(buf, 0, n)
                 if (r > 0) {
                     synchronized(lock) {
                         for (i in 0 until r) latest[i] = buf[i] / 32768f
@@ -204,9 +222,20 @@ class AudioEngine(private val context: Context) {
             start()
         }
         player = mp
-        viz = Visualizer(mp.audioSessionId).apply {
-            captureSize = N
-            setEnabled(true)
+        rebuildVisualizer()
+    }
+
+    private fun rebuildVisualizer() {
+        val p = player ?: return
+        try {
+            viz?.release()
+            val range = Visualizer.getCaptureSizeRange()
+            viz = Visualizer(p.audioSessionId).apply {
+                captureSize = fftSize.coerceIn(range[0], range[1])
+                setEnabled(true)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "visualizer failed", e)
         }
     }
 
@@ -214,14 +243,16 @@ class AudioEngine(private val context: Context) {
 
     private fun fileFrame(sens: Float): Frame {
         val v = viz ?: return synthFrame(System.currentTimeMillis(), sens)
+        val cap = v.captureSize
         v.getFft(fileFft)
         v.getWaveForm(fileWave)
-        val mags = FloatArray(N / 2) { k ->
+        val mags = FloatArray(cap / 2) { k ->
             val re = fileFft[2 * k].toFloat()
             val im = fileFft[2 * k + 1].toFloat()
-            sqrt(re * re + im * im) / 128f / (N / 2f)
+            sqrt(re * re + im * im) / 128f / (cap / 2f)
         }
-        val wave = FloatArray(WAVE) { ((fileWave[it * (N / WAVE)].toInt() and 0xFF) / 255f) }
+        val step = max(1, cap / WAVE)
+        val wave = FloatArray(WAVE) { ((fileWave[it * step].toInt() and 0xFF) / 255f) }
         return Frame(barsFrom(toBytes(smoothed(mags)), sens), wave)
     }
 
@@ -240,7 +271,7 @@ class AudioEngine(private val context: Context) {
         ((db - MIN_DB) / (MAX_DB - MIN_DB) * 255f).coerceIn(0f, 255f).toInt().toByte()
     }
 
-    /** Port of web logAverage(), then sensitivity multiplier like the web canvas. */
+    /** Port of web logAverage(), then sensitivity with a 20% response boost. */
     private fun barsFrom(bytes: ByteArray, sens: Float): FloatArray {
         val out = FloatArray(BARS)
         val n = bytes.size
@@ -251,14 +282,15 @@ class AudioEngine(private val context: Context) {
             val hi = max(lo + 1, (t1 * t1 * n).toInt())
             var sum = 0
             for (j in lo until min(hi, n)) sum += bytes[j].toInt() and 0xFF
-            out[i] = (sum / (255f * (hi - lo)) * sens).coerceIn(0f, 1f)
+            val v = (sum / (255f * (hi - lo)) * sens * 1.20f).coerceIn(0f, 1f)
+            out[i] = v.pow(0.85f)
         }
         return out
     }
 
-    /** Time-domain wave from raw samples (-1..1) mapped to 0..1, like the web downsampleWave. */
-    private fun waveFrom(s: FloatArray): FloatArray {
-        val step = N / WAVE
+    /** Time-domain wave from raw samples (-1..1) mapped to 0..1. */
+    private fun waveFrom(s: FloatArray, n: Int): FloatArray {
+        val step = max(1, n / WAVE)
         return FloatArray(WAVE) { ((s[it * step] + 1f) / 2f).coerceIn(0f, 1f) }
     }
 }
