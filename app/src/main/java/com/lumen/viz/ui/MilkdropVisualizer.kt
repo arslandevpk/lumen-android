@@ -84,6 +84,7 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
     private inner class MilkdropRenderer : GLSurfaceView.Renderer {
         lateinit var presetPath: String
         private var handle = 0L
+        private var rendered = false
         private var lastAudio: MilkdropAudio? = null
         private var lastAudioTime = 0L
 
@@ -96,6 +97,7 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
             }
             val failed = handle == 0L
             post { onFailure(failed) }
+            rendered = false
             lastAudio = null
             lastAudioTime = 0L
         }
@@ -125,6 +127,10 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
             }
             lastAudio = audio
             MilkdropNative.render(handle, pcm, if (audio?.right == null) 1 else 2)
+            if (!rendered) {
+                rendered = true
+                android.util.Log.i("LumenMilkdrop", "Reflections rendered its first frame")
+            }
         }
 
         fun release() {

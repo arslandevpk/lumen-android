@@ -23,7 +23,7 @@ android {
         versionCode = 2
         versionName = "0.2.0"
         ndk {
-            abiFilters += "arm64-v8a"
+            abiFilters += providers.gradleProperty("lumenAbi").getOrElse("arm64-v8a")
         }
         externalNativeBuild {
             cmake {
