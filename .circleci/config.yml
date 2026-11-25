@@ -1,0 +1,28 @@
+version: "2.1"
+
+jobs:
+  build-android:
+    docker:
+      - image: cimg/android:2026.11
+    steps:
+      - checkout
+      - run:
+          name: Install Android build tools
+          command: |
+            sdkmanager --licenses < <(yes)
+            sdkmanager "platforms;android-35" "build-tools;34.0.0" \
+              "ndk;27.2.12479018" "cmake;3.22.1"
+      - run:
+          name: Build Lumen debug APK
+          command: |
+            curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip \
+              -o /tmp/gradle-8.9.zip
+            unzip -q /tmp/gradle-8.9.zip -d /tmp
+            /tmp/gradle-8.9/bin/gradle --no-daemon :app:assembleDebug
+      - store_artifacts:
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+workflows:
+  lumen:
+    jobs:
+      - build-android
