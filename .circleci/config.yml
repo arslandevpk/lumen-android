@@ -13,12 +13,20 @@ jobs:
             sdkmanager "platforms;android-35" "build-tools;34.0.0" \
               "ndk;27.2.12479018" "cmake;3.22.1"
       - run:
-          name: Build Lumen debug APK
+          name: Install Gradle
           command: |
             curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip \
               -o /tmp/gradle-8.9.zip
             unzip -q /tmp/gradle-8.9.zip -d /tmp
-            /tmp/gradle-8.9/bin/gradle --no-daemon :app:assembleDebug
+            echo 'export GRADLE_BIN=/tmp/gradle-8.9/bin/gradle' >> "$BASH_ENV"
+      - run:
+          name: Run Lumen unit tests
+          command: circleci testsuite run "lumen unit tests"
+      - store_test_results:
+          path: build/circleci-test-results
+      - run:
+          name: Build Lumen debug APK
+          command: '"$GRADLE_BIN" --no-daemon :app:assembleDebug'
       - store_artifacts:
           path: app/build/outputs/apk/debug/app-debug.apk
 
