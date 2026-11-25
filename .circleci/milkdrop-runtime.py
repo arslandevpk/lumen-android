@@ -47,26 +47,33 @@ try:
     if "Bars" not in nodes:
         adb("shell", "input", "tap", "540", "600")
         nodes = layout()
-    for _ in range(8):
-        if "Reflections" in nodes:
-            click(nodes["Reflections"])
-            break
-        visible_modes = [nodes[name] for name in ("Bars", "Orbit", "Pulse", "Wave", "Mirror", "Dots", "Stereo Ribbon", "Prism") if name in nodes]
-        if not visible_modes:
-            raise RuntimeError("Could not locate the visualizer mode row")
-        _, y1, _, y2 = bounds(visible_modes[0])
-        y = str((y1 + y2) // 2)
-        adb("shell", "input", "swipe", "925", y, "190", y, "350")
+    mode_names = ("Bars", "Orbit", "Pulse", "Wave", "Mirror", "Dots", "Stereo Ribbon",
+                  "Prism", "Constellation", "Starfield", "Reflections")
+    for target in ("Constellation", "Starfield", "Reflections"):
+        for _ in range(8):
+            if target in nodes:
+                click(nodes[target])
+                break
+            visible_modes = [nodes[name] for name in mode_names if name in nodes]
+            if not visible_modes:
+                raise RuntimeError("Could not locate the visualizer mode row")
+            _, y1, _, y2 = bounds(visible_modes[0])
+            y = str((y1 + y2) // 2)
+            adb("shell", "input", "swipe", "925", y, "190", y, "350")
+            nodes = layout()
+        else:
+            raise RuntimeError(f"Could not find {target} after scrolling")
+        time.sleep(3 if target != "Reflections" else 8)
+        (out / f"{target.lower()}.png").write_bytes(adb("exec-out", "screencap", "-p"))
         nodes = layout()
-    else:
-        raise RuntimeError("Could not find Reflections after scrolling")
-    time.sleep(8)
+
 finally:
     (out / "logcat.txt").write_bytes(adb("logcat", "-d", "-v", "threadtime"))
-    filtered = adb("logcat", "-d", "-v", "threadtime", "-s", "LumenMilkdrop", "AndroidRuntime", "libc", "linker")
+    filtered = adb("logcat", "-d", "-v", "threadtime", "-s", "LumenMilkdrop", "LumenParticles", "AndroidRuntime", "libc", "linker")
     (out / "milkdrop.log").write_bytes(filtered)
     print(filtered.decode(errors="replace"), flush=True)
     (out / "screen.png").write_bytes(adb("exec-out", "screencap", "-p"))
 
-if b"Reflections rendered its first frame" not in filtered:
-    raise RuntimeError("Reflections did not render a frame; see milkdrop.log and screen.png")
+for target in ("Constellation", "Starfield", "Reflections"):
+    if f"{target} rendered its first frame".encode() not in filtered:
+        raise RuntimeError(f"{target} did not render a frame; see milkdrop.log and screenshots")

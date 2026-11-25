@@ -133,6 +133,7 @@ fun VisualizerScreen(
     }
     val sensNow by rememberUpdatedState(AudioResponse.gain(sensitivityStep.toFloat()))
     val modeNow by rememberUpdatedState(mode)
+    var frameTimeMs by remember { mutableStateOf(0L) }
 
     val theme: VizTheme = if (themeId == "custom") {
         Themes.custom(Color(lowC), Color(midC), Color(highC))
@@ -158,6 +159,7 @@ fun VisualizerScreen(
     LaunchedEffect(Unit) {
         while (true) {
             withFrameMillis { frameMs ->
+                frameTimeMs = frameMs
                 frame = engine.frame(frameMs, sensNow, modeNow == VizMode.REFLECTIONS)
                 playing = engine.isPlaying()
                 val (p, d) = engine.position()
@@ -191,10 +193,11 @@ fun VisualizerScreen(
             scaleX = z
             scaleY = z
         }
-        if (mode == VizMode.REFLECTIONS) {
-            MilkdropVisualizer(frame.milkdropAudio, visualizerModifier)
-        } else {
-            VisualizerCanvas(frame, mode, theme, visualizerModifier)
+        when (mode) {
+            VizMode.REFLECTIONS -> MilkdropVisualizer(frame.milkdropAudio, visualizerModifier)
+            VizMode.CONSTELLATION, VizMode.STARFIELD ->
+                VeloParticleVisualizer(mode, frame, frameTimeMs, visualizerModifier)
+            else -> VisualizerCanvas(frame, mode, theme, visualizerModifier)
         }
 
         AnimatedVisibility(
@@ -480,6 +483,8 @@ private fun modeIcon(m: VizMode): ImageVector = when (m) {
     VizMode.DOTS -> Icons.Filled.GridOn
     VizMode.RIBBON -> Icons.Filled.Waves
     VizMode.PRISM -> Icons.Filled.Sensors
+    VizMode.CONSTELLATION -> Icons.Filled.GridOn
+    VizMode.STARFIELD -> Icons.Filled.Sensors
     VizMode.REFLECTIONS -> Icons.Filled.GraphicEq
 }
 

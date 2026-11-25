@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -41,7 +42,7 @@ fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Mod
             VizMode.DOTS -> drawDots(frame.bars, theme)
             VizMode.RIBBON -> drawStereoRibbon(frame, theme)
             VizMode.PRISM -> drawPrism(frame, theme)
-            VizMode.REFLECTIONS -> Unit
+            VizMode.CONSTELLATION, VizMode.STARFIELD, VizMode.REFLECTIONS -> Unit
         }
     }
 }
@@ -160,48 +161,77 @@ private fun DrawScope.drawDots(bars: FloatArray, theme: VizTheme) {
 
 
 private fun DrawScope.drawStereoRibbon(frame: Frame, theme: VizTheme) {
+    val referencePalette = theme.id == "seafoam"
+    val leftColor = if (referencePalette) Color(0xFF00DFFF) else theme.stops.first()
+    val rightColor = if (referencePalette) Color(0xFFCC32FF) else theme.stops.last()
     val right = frame.rightWave
     if (right == null) {
-        drawRibbon(frame.wave, 0.5f, frame.intensity, theme.glow)
+        drawRibbon(frame.wave, 0.5f, frame.intensity, leftColor)
     } else {
-        drawRibbon(frame.wave, 0.39f, frame.intensity, theme.stops.first())
-        drawRibbon(right, 0.61f, frame.intensity, theme.stops.last())
+        drawRibbon(frame.wave, 0.36f, frame.intensity, leftColor)
+        drawRibbon(right, 0.64f, frame.intensity, rightColor)
     }
 }
 
 private fun DrawScope.drawRibbon(wave: FloatArray, baseline: Float, intensity: Float, color: Color) {
     if (wave.size < 2) return
+    val knots = min(16, wave.size)
     val extent = min(size.width, size.height)
-    val centers = List(wave.size) { i ->
-        val x = i.toFloat() / wave.lastIndex * size.width
-        val sample = (wave[(i - 1).coerceAtLeast(0)] + wave[i] * 2f +
-            wave[(i + 1).coerceAtMost(wave.lastIndex)]) * 0.25f
-        Offset(x, size.height * baseline + (0.5f - sample) * extent * intensity * 0.48f)
-    }
-    val thickness = extent * (0.002f + intensity * 0.027f)
-    for (layer in 3 downTo 1) {
-        val spread = thickness * layer
-        val upper = centers.mapIndexed { i, center ->
-            center.copy(y = center.y - spread * (0.5f + wave[i]))
+    val centerY = size.height * baseline
+    val energy = wave.maxOf { kotlin.math.abs(it - 0.5f) } * 2f
+    val upper = ArrayList<Offset>(knots)
+    val lower = ArrayList<Offset>(knots)
+    val fold = ArrayList<Offset>(knots)
+    for (i in 0 until knots) {
+        val x = size.width * i / (knots - 1)
+        val start = i * wave.size / knots
+        val end = (i + 1) * wave.size / knots
+        var mean = 0f
+        var low = 0f
+        var high = 0f
+        for (j in start until end) {
+            val sample = wave[j] - 0.5f
+            mean += sample
+            low = min(low, sample)
+            high = maxOf(high, sample)
         }
-        val lower = centers.mapIndexed { i, center ->
-            center.copy(y = center.y + spread * (1.5f - wave[i]))
-        }
-        val ribbon = Path().apply {
-            moveTo(upper.first().x, upper.first().y)
-            traceRibbon(upper)
-            lineTo(lower.last().x, lower.last().y)
-            traceRibbon(lower.asReversed())
-            close()
-        }
-        drawPath(ribbon, color.copy(alpha = 0.34f / layer))
+        mean /= end - start
+        val shape = extent * intensity
+        val y = centerY - shape * mean * 0.8f
+        val spread = extent * 0.002f + shape * energy * 0.026f
+        upper += Offset(x, y - spread - shape * high * 0.33f)
+        lower += Offset(x, y + spread - shape * low * 0.33f)
+        val twist = 0.5f + (high + low).coerceIn(-0.5f, 0.5f) * 0.68f
+        fold += Offset(x, upper.last().y + (lower.last().y - upper.last().y) * twist)
     }
-    val trace = Path().apply {
-        moveTo(centers.first().x, centers.first().y)
-        traceRibbon(centers)
+
+    val top = ribbonSurface(upper, fold)
+    val bottom = ribbonSurface(fold, lower)
+    val viewport = extent * 0.20f
+    val pale = lerp(color, Color.White, 0.58f)
+    val alpha = 0.24f + energy * intensity * 0.76f
+    drawPath(top, Brush.verticalGradient(
+        listOf(color.copy(alpha = 0.83f * alpha), color.copy(alpha = 0.24f * alpha),
+            Color.Transparent), startY = centerY - viewport, endY = centerY + viewport,
+    ))
+    drawPath(bottom, Brush.verticalGradient(
+        listOf(Color.Transparent, color.copy(alpha = 0.24f * alpha),
+            color.copy(alpha = 0.83f * alpha)), startY = centerY - viewport, endY = centerY + viewport,
+    ))
+    for (edge in listOf(upper, lower, fold)) {
+        val path = Path().apply { moveTo(edge.first().x, edge.first().y); traceRibbon(edge) }
+        drawPath(path, color.copy(alpha = 0.11f * alpha), style = Stroke(width = extent * 0.012f))
+        drawPath(path, color.copy(alpha = 0.30f * alpha), style = Stroke(width = extent * 0.005f))
+        drawPath(path, pale.copy(alpha = 0.82f * alpha), style = Stroke(width = extent * 0.0017f))
     }
-    drawPath(trace, lerp(color, Color.White, 0.38f),
-        style = Stroke(width = extent * (0.002f + 0.002f * intensity), cap = StrokeCap.Round))
+}
+
+private fun ribbonSurface(top: List<Offset>, bottom: List<Offset>): Path = Path().apply {
+    moveTo(top.first().x, top.first().y)
+    traceRibbon(top)
+    lineTo(bottom.last().x, bottom.last().y)
+    traceRibbon(bottom.asReversed())
+    close()
 }
 
 private fun Path.traceRibbon(points: List<Offset>) {
@@ -213,6 +243,34 @@ private fun Path.traceRibbon(points: List<Offset>) {
     lineTo(points.last().x, points.last().y)
 }
 
+private val prismPoints = listOf(
+    Offset(0.09f, -0.47f), Offset(0.18f, -0.24f), Offset(0.47f, 0f),
+    Offset(0.29f, 0.15f), Offset(0.18f, 0.22f), Offset(-0.04f, 0.45f),
+    Offset(-0.13f, 0.25f), Offset(-0.47f, 0.04f), Offset(-0.23f, -0.20f),
+    Offset(-0.11f, -0.19f), Offset(0.02f, -0.23f), Offset(0.20f, -0.12f),
+    Offset(0.10f, 0.14f), Offset(-0.15f, 0.05f), Offset(0.29f, 0.01f),
+)
+
+private data class PrismFace(val a: Int, val b: Int, val c: Int, val tint: Int, val light: Float)
+
+private val prismFaces = listOf(
+    PrismFace(9, 0, 10, 0, 0.65f), PrismFace(0, 1, 11, 2, 0.83f),
+    PrismFace(0, 11, 10, 1, 0.38f), PrismFace(8, 9, 13, 1, 0.30f),
+    PrismFace(9, 10, 13, 0, 0.40f), PrismFace(10, 11, 13, 1, 0.95f),
+    PrismFace(1, 2, 11, 3, 0.38f), PrismFace(2, 14, 11, 0, 0.64f),
+    PrismFace(2, 3, 14, 1, 0.58f), PrismFace(3, 4, 14, 1, 0.82f),
+    PrismFace(4, 12, 14, 1, 0.96f), PrismFace(14, 12, 11, 0, 0.32f),
+    PrismFace(11, 12, 13, 1, 0.51f), PrismFace(8, 13, 7, 3, 0.62f),
+    PrismFace(7, 13, 6, 2, 0.72f), PrismFace(6, 13, 5, 2, 0.55f),
+    PrismFace(13, 12, 5, 3, 0.48f), PrismFace(12, 4, 5, 1, 0.55f),
+)
+
+private val prismHighlights = listOf(
+    Triple(0, 11, 2), Triple(1, 2, 3), Triple(7, 8, 1), Triple(8, 13, 3),
+    Triple(10, 13, 1), Triple(11, 13, 1), Triple(7, 6, 2), Triple(6, 5, 2),
+    Triple(5, 12, 3), Triple(12, 14, 1), Triple(4, 14, 1), Triple(14, 2, 0),
+)
+
 private fun DrawScope.drawPrism(frame: Frame, theme: VizTheme) {
     val bands = frame.bars
     if (bands.size < 3) return
@@ -222,38 +280,34 @@ private fun DrawScope.drawPrism(frame: Frame, theme: VizTheme) {
     val treble = bands.drop(split * 2).maxOrNull() ?: 0f
     val center = Offset(size.width * 0.5f, size.height * 0.5f)
     val extent = min(size.width, size.height)
-    val length = extent * (0.24f + 0.13f * frame.intensity + 0.09f * bass)
-    val hub = center + Offset(length * (0.12f - mids * 0.22f), length * 0.16f)
-    val facets = 12
-    val outer = List(facets) { i ->
-        val angle = -PI.toFloat() * 0.5f + i * 2f * PI.toFloat() / facets
-        val radius = length * (if (i % 3 == 0) 1f else 0.54f + mids * 0.20f)
-        center + Offset(cos(angle) * radius, sin(angle) * radius)
+    val scale = extent * (0.69f + 0.17f * frame.intensity + 0.12f * bass)
+    val palette = if (theme.id == "seafoam") {
+        listOf(Color(0xFF2855FF), Color(0xFF05DFFF), Color(0xFFC638FF), Color(0xFFFFEF65))
+    } else {
+        listOf(theme.stops.last(), theme.stops[1], theme.glow, theme.stops.first())
     }
-    val inner = outer.mapIndexed { i, point ->
-        hub + (point - hub) * (if (i % 2 == 0) 0.51f else 0.68f)
+    val points = prismPoints.mapIndexed { i, point ->
+        val flex = if (i >= 10) mids * if (i % 2 == 0) 0.052f else -0.052f else 0f
+        center + Offset((point.x + flex) * scale, (point.y - flex * 0.6f) * scale * 1.12f)
     }
-    for (i in outer.indices) {
-        val next = (i + 1) % facets
-        val accent = gradient(i.toFloat() / outer.lastIndex, theme.stops)
-        drawFacet(hub, inner[i], inner[next], lerp(accent, theme.glow, 0.45f).copy(alpha = 0.28f + mids * 0.35f))
-        drawFacet(inner[i], outer[i], outer[next], accent.copy(alpha = 0.38f + frame.intensity * 0.25f))
-        drawFacet(inner[i], outer[next], inner[next], lerp(accent, Color.White, 0.20f).copy(alpha = 0.52f))
-        val highlight = lerp(accent, Color.White, 0.25f + treble * 0.50f)
-        drawLine(highlight.copy(alpha = 0.13f + treble * 0.17f), outer[i], outer[next],
-            strokeWidth = extent * (0.008f + treble * 0.018f))
-        drawLine(highlight, outer[i], outer[next], strokeWidth = extent * (0.002f + treble * 0.003f))
-        drawLine(highlight.copy(alpha = 0.38f + treble * 0.42f), inner[i], outer[next],
-            strokeWidth = extent * 0.002f)
+    for ((a, b, tint) in prismHighlights) {
+        drawLine(palette[tint].copy(alpha = 0.14f + 0.18f * treble), points[a], points[b],
+            strokeWidth = extent * (0.010f + 0.012f * treble), cap = StrokeCap.Round)
     }
-}
-
-private fun DrawScope.drawFacet(a: Offset, b: Offset, c: Offset, color: Color) {
-    val path = Path().apply {
-        moveTo(a.x, a.y)
-        lineTo(b.x, b.y)
-        lineTo(c.x, c.y)
-        close()
+    for (face in prismFaces) {
+        val a = points[face.a]
+        val b = points[face.b]
+        val c = points[face.c]
+        val tint = palette[face.tint]
+        val bright = lerp(Color(0xFF040B24), tint, face.light * (0.65f + 0.35f * frame.intensity))
+        val shadow = lerp(Color(0xFF02040F), tint, face.light * 0.19f)
+        val path = Path().apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); close() }
+        drawPath(path, Brush.linearGradient(listOf(bright, shadow), start = b, end = (a + c) * 0.5f))
+        drawPath(path, tint.copy(alpha = 0.18f), style = Stroke(width = extent * 0.0012f))
     }
-    drawPath(path, color)
+    for ((a, b, tint) in prismHighlights) {
+        val color = lerp(palette[tint], Color.White, 0.20f + treble * 0.36f)
+        drawLine(color.copy(alpha = 0.69f + treble * 0.25f), points[a], points[b],
+            strokeWidth = extent * (0.0017f + 0.0016f * treble), cap = StrokeCap.Round)
+    }
 }
