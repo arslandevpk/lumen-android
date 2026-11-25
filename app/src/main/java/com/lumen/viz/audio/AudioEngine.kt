@@ -18,13 +18,15 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-data class Frame(val bars: FloatArray, val wave: FloatArray)
+data class Frame(val bars: FloatArray, val wave: FloatArray, val rightWave: FloatArray? = null)
 
 class AudioEngine(private val context: Context) {
 
     companion object {
+        private const val CAPTURE_SIGNAL_THRESHOLD = 40f / 32768f
         const val MAX_FFT = 2048
         const val BARS = 48
         const val WAVE = 256
@@ -43,8 +45,9 @@ class AudioEngine(private val context: Context) {
         private set
 
     private val lock = Any()
-    private val latest = FloatArray(MAX_FFT)
-    private val smooth = FloatArray(MAX_FFT / 2)
+    private val latestLeft = FloatArray(MAX_FFT)
+    private val latestRight = FloatArray(MAX_FFT)
+    private val smooth = FloatArray(BARS)
     @Volatile private var running = false
     @Volatile private var source = AudioSource.DEMO
     @Volatile private var idle = false
@@ -53,7 +56,7 @@ class AudioEngine(private val context: Context) {
     @Volatile private var thread: Thread? = null
     private var player: MediaPlayer? = null
     private var viz: Visualizer? = null
-    private val fileFft = ByteArray(MAX_FFT)
+    @Volatile private var outputMixHasSignal = false
     private val fileWave = ByteArray(MAX_FFT)
 
     /** Silent state: no audio flowing, so bars sit at zero. */
@@ -81,6 +84,7 @@ class AudioEngine(private val context: Context) {
                     val proj: MediaProjection = ProjectionService.projection
                         ?: return "Screen capture not granted"
                     startRecord(buildInternal(proj))
+                    attachOutputMixVisualizer()
                     null
                 }
                 AudioSource.FILE -> {
@@ -105,18 +109,24 @@ class AudioEngine(private val context: Context) {
         try { viz?.setEnabled(false) } catch (_: Exception) {}
         viz?.release()
         viz = null
+        outputMixHasSignal = false
         player?.let {
             try { it.stop() } catch (_: Exception) {}
             it.release()
         }
         player = null
-        synchronized(lock) { latest.fill(0f) }
+        synchronized(lock) {
+            latestLeft.fill(0f)
+            latestRight.fill(0f)
+        }
     }
 
     /** Applies immediately to mic/internal, and rebuilds the file visualizer if one is playing. */
     fun setFftSize(n: Int) {
-        fftSize = n.coerceIn(128, MAX_FFT)
+        require(n in FFT_OPTIONS) { "Unsupported FFT size: $n" }
+        fftSize = n
         if (source == AudioSource.FILE && player != null) rebuildVisualizer()
+        if (source == AudioSource.INTERNAL && record != null) attachOutputMixVisualizer()
     }
 
     // ---- file playback controls (used by the transport bar) -----------------
@@ -158,9 +168,21 @@ class AudioEngine(private val context: Context) {
         AudioSource.DEMO -> synthFrame(nowMs, sens)
         AudioSource.MIC, AudioSource.INTERNAL -> {
             val n = fftSize
-            val s = synchronized(lock) { latest.copyOf(n) }
-            val mags = smoothed(Fft.magnitudes(s))
-            Frame(barsFrom(toBytes(mags), sens), waveFrom(s, n))
+            val stereo = source == AudioSource.INTERNAL
+            val (left, right) = synchronized(lock) {
+                latestLeft.copyOf(n) to if (stereo) latestRight.copyOf(n) else null
+            }
+            val mix = if (right != null && left.none(::hasSignal) && right.none(::hasSignal)) {
+                readOutputMix()
+            } else {
+                null
+            }
+            if (stereo) outputMixHasSignal = mix != null
+            if (mix != null) {
+                signalFrame(mix, null, viz?.samplingRate?.div(1000f) ?: RATE.toFloat(), sens, n)
+            } else {
+                signalFrame(left, right, RATE.toFloat(), sens, n)
+            }
         }
         AudioSource.FILE -> if (isPlaying()) fileFrame(sens) else synthFrame(nowMs, sens)
     }
@@ -225,15 +247,19 @@ class AudioEngine(private val context: Context) {
                 val frames = r / ch
                 var peak = 0
                 synchronized(lock) {
-                    for (i in 0 until min(frames, n)) {
+                    if (!running || thread !== Thread.currentThread()) return@synchronized
+                    val count = min(frames, n)
+                    for (i in 0 until count) {
                         val left = buf[i * ch].toInt()
                         val right = if (ch > 1) buf[i * ch + 1].toInt() else left
-                        val v = if (abs(left) >= abs(right)) left else right
-                        latest[i] = v / 32768f
-                        if (abs(v) > peak) peak = abs(v)
+                        latestLeft[i] = left / 32768f
+                        latestRight[i] = right / 32768f
+                        peak = max(peak, max(abs(left), abs(right)))
                     }
+                    latestLeft.fill(0f, count)
+                    latestRight.fill(0f, count)
                 }
-                if (peak > 40) {
+                if (peak > CAPTURE_SIGNAL_THRESHOLD * 32768f || (internal && outputMixHasSignal)) {
                     lastSound = System.currentTimeMillis()
                     if (warned) { warned = false; onStatus?.invoke(null) }
                 } else if (internal && !warned && System.currentTimeMillis() - lastSound > 4000) {
@@ -256,6 +282,36 @@ class AudioEngine(private val context: Context) {
         rebuildVisualizer()
     }
 
+    private fun attachOutputMixVisualizer() {
+        viz?.release()
+        viz = null
+        val effect = try {
+            Visualizer(0)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Output-mix visualizer unavailable", e)
+            return
+        }
+        try {
+            val range = Visualizer.getCaptureSizeRange()
+            check(effect.setCaptureSize(fftSize.coerceIn(range[0], min(range[1], MAX_FFT))) == Visualizer.SUCCESS)
+            check(effect.setEnabled(true) == Visualizer.SUCCESS)
+            viz = effect
+        } catch (e: RuntimeException) {
+            effect.release()
+            Log.w(TAG, "Could not enable output-mix visualizer", e)
+        }
+    }
+
+    private fun readOutputMix(): FloatArray? {
+        val effect = viz ?: return null
+        val count = effect.captureSize
+        if (effect.getWaveForm(fileWave) != Visualizer.SUCCESS) return null
+        val samples = FloatArray(count) { i ->
+            ((fileWave[i].toInt() and 0xFF) - 128) / 128f
+        }
+        return samples.takeIf { values -> values.any(::hasSignal) }
+    }
+
     private fun rebuildVisualizer() {
         val p = player ?: return
         try {
@@ -273,55 +329,67 @@ class AudioEngine(private val context: Context) {
     // ---- frame helpers ------------------------------------------------------
 
     private fun fileFrame(sens: Float): Frame {
-        val v = viz ?: return synthFrame(System.currentTimeMillis(), sens)
-        val cap = v.captureSize
-        v.getFft(fileFft)
-        v.getWaveForm(fileWave)
-        val mags = FloatArray(cap / 2) { k ->
-            val re = fileFft[2 * k].toFloat()
-            val im = fileFft[2 * k + 1].toFloat()
-            sqrt(re * re + im * im) / 128f / (cap / 2f)
+        val effect = viz ?: return synthFrame(System.currentTimeMillis(), sens)
+        if (effect.getWaveForm(fileWave) != Visualizer.SUCCESS) {
+            return Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
         }
-        val step = max(1, cap / WAVE)
-        val wave = FloatArray(WAVE) { ((fileWave[it * step].toInt() and 0xFF) / 255f) }
-        return Frame(barsFrom(toBytes(smoothed(mags)), sens), wave)
-    }
-
-    /** Per-bin attack/release smoothing on linear magnitudes. */
-    private fun smoothed(cur: FloatArray): FloatArray {
-        for (i in cur.indices) {
-            val k = if (cur[i] > smooth[i]) ATTACK else RELEASE
-            smooth[i] += (cur[i] - smooth[i]) * k
+        val samples = FloatArray(effect.captureSize) { i ->
+            ((fileWave[i].toInt() and 0xFF) - 128) / 128f
         }
-        return smooth
+        return signalFrame(samples, null, effect.samplingRate / 1000f, sens, fftSize)
     }
 
-    /** Linear magnitudes -> 0..255 bytes using the web's dB range. */
-    private fun toBytes(mags: FloatArray): ByteArray = ByteArray(mags.size) { i ->
-        val db = 20f * log10(max(mags[i], 1e-9f))
-        ((db - MIN_DB) / (MAX_DB - MIN_DB) * 255f).coerceIn(0f, 255f).toInt().toByte()
-    }
+    private fun hasSignal(sample: Float): Boolean = abs(sample) > CAPTURE_SIGNAL_THRESHOLD
 
-    /** Port of web logAverage(), then sensitivity with a 20% response boost. */
-    private fun barsFrom(bytes: ByteArray, sens: Float): FloatArray {
-        val out = FloatArray(BARS)
-        val n = bytes.size
-        for (i in 0 until BARS) {
-            val t0 = i.toFloat() / BARS
-            val t1 = (i + 1).toFloat() / BARS
-            val lo = (t0 * t0 * n).toInt()
-            val hi = max(lo + 1, (t1 * t1 * n).toInt())
-            var sum = 0
-            for (j in lo until min(hi, n)) sum += bytes[j].toInt() and 0xFF
-            val v = (sum / (255f * (hi - lo)) * sens * 1.20f).coerceIn(0f, 1f)
-            out[i] = v.pow(0.85f)
+    private fun signalFrame(
+        left: FloatArray,
+        right: FloatArray?,
+        sampleRate: Float,
+        sensitivity: Float,
+        fftLength: Int,
+    ): Frame {
+        val magnitudes = Fft.magnitudes(left.copyOf(fftLength))
+        if (right != null) {
+            val rightMagnitudes = Fft.magnitudes(right.copyOf(fftLength))
+            for (i in magnitudes.indices) {
+                val l = magnitudes[i]
+                val r = rightMagnitudes[i]
+                magnitudes[i] = sqrt((l * l + r * r) * 0.5f)
+            }
         }
-        return out
+        return Frame(
+            frequencyBands(magnitudes, sampleRate / fftLength, sensitivity),
+            waveFrom(left, sensitivity),
+            right?.let { waveFrom(it, sensitivity) },
+        )
     }
 
-    /** Time-domain wave from raw samples (-1..1) mapped to 0..1. */
-    private fun waveFrom(s: FloatArray, n: Int): FloatArray {
-        val step = max(1, n / WAVE)
-        return FloatArray(WAVE) { ((s[it * step] + 1f) / 2f).coerceIn(0f, 1f) }
+    private fun frequencyBands(magnitudes: FloatArray, binHz: Float, sensitivity: Float): FloatArray {
+        // Give the same screen positions to the same frequencies at every FFT size.
+        val lowHz = 60f
+        val highHz = min(12_000f, binHz * magnitudes.size)
+        val logarithmicRange = highHz / lowHz
+        return FloatArray(BARS) { i ->
+            val start = lowHz * logarithmicRange.pow(i.toFloat() / BARS) / binHz
+            val end = lowHz * logarithmicRange.pow((i + 1f) / BARS) / binHz
+            val lo = start.roundToInt().coerceIn(1, magnitudes.lastIndex)
+            val hi = end.roundToInt().coerceIn(lo + 1, magnitudes.size)
+            var peak = 0f
+            for (bin in lo until hi) peak = max(peak, magnitudes[bin])
+            val db = 20f * log10(max(peak, 1e-9f))
+            val level = ((db - MIN_DB) / (MAX_DB - MIN_DB)).coerceIn(0f, 1f)
+            // A soft knee keeps loud bands moving at high sensitivity.
+            val response = 1f - (1f - level).pow(sensitivity)
+            val rate = if (response > smooth[i]) ATTACK else RELEASE
+            smooth[i] += (response - smooth[i]) * rate
+            smooth[i]
+        }
     }
+
+    private fun waveFrom(samples: FloatArray, sensitivity: Float): FloatArray =
+        FloatArray(WAVE) { i ->
+            val index = i * (samples.size - 1) / (WAVE - 1)
+            val value = samples[index] * sensitivity
+            0.5f + value / (2f * (1f + abs(value)))
+        }
 }

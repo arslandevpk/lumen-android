@@ -28,7 +28,15 @@ fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Mod
             VizMode.BARS -> drawBars(frame.bars, theme)
             VizMode.ORBIT -> drawOrbit(frame.bars, theme)
             VizMode.PULSE -> drawPulse(frame.bars, theme)
-            VizMode.WAVE -> drawWave(frame.wave, theme)
+            VizMode.WAVE -> {
+                val right = frame.rightWave
+                if (right == null) {
+                    drawWave(frame.wave, theme.glow, 0.5f, 1f)
+                } else {
+                    drawWave(frame.wave, theme.stops.first(), 0.25f, 0.5f)
+                    drawWave(right, theme.stops.last(), 0.75f, 0.5f)
+                }
+            }
             VizMode.MIRROR -> drawMirror(frame.bars, theme)
             VizMode.DOTS -> drawDots(frame.bars, theme)
         }
@@ -44,11 +52,12 @@ private fun DrawScope.drawBars(bars: FloatArray, theme: VizTheme) {
     val n = bars.size
     if (n == 0) return
     val slot = size.width / n
-    val barW = slot * 0.7f
     for (i in 0 until n) {
-        val h = bars[i].coerceIn(0f, 1f) * size.height
+        val level = bars[i].coerceIn(0f, 1f)
+        val barW = slot * (0.45f + level * 0.35f)
+        val h = (0.014f + level * 0.986f) * size.height
         drawRect(
-            color = gradient(i.toFloat() / n, theme.stops),
+            color = gradient(i.toFloat() / (n - 1).coerceAtLeast(1), theme.stops),
             topLeft = Offset(i * slot + (slot - barW) / 2f, size.height - h),
             size = Size(barW, h)
         )
@@ -62,12 +71,13 @@ private fun DrawScope.drawOrbit(bars: FloatArray, theme: VizTheme) {
     val base = min(size.width, size.height) * 0.2f
     for (i in 0 until n) {
         val a = (i.toFloat() / n) * 2f * PI.toFloat()
-        val r = base + bars[i].coerceIn(0f, 1f) * base * 1.6f
+        val level = bars[i].coerceIn(0f, 1f)
+        val r = base * (1f + level * 1.3f)
         val p1 = Offset(c.x + cos(a) * base, c.y + sin(a) * base)
         val p2 = Offset(c.x + cos(a) * r, c.y + sin(a) * r)
         drawLine(
-            color = gradient(i.toFloat() / n, theme.stops),
-            start = p1, end = p2, strokeWidth = 6f, cap = StrokeCap.Round
+            color = gradient(i.toFloat() / (n - 1).coerceAtLeast(1), theme.stops),
+            start = p1, end = p2, strokeWidth = base * (0.025f + level * 0.025f), cap = StrokeCap.Round
         )
     }
     drawCircle(theme.glow.copy(alpha = 0.5f), radius = base * 0.6f, center = c)
@@ -76,7 +86,7 @@ private fun DrawScope.drawOrbit(bars: FloatArray, theme: VizTheme) {
 private fun DrawScope.drawPulse(bars: FloatArray, theme: VizTheme) {
     val avg = if (bars.isEmpty()) 0f else bars.average().toFloat()
     val c = Offset(size.width / 2f, size.height / 2f)
-    val base = min(size.width, size.height) * 0.12f
+    val base = min(size.width, size.height) * 0.06f
     for (k in 0 until 6) {
         val r = base * (1f + k * 0.6f) * (1f + avg * 1.2f)
         val alpha = ((1f - k / 6f) * (0.3f + avg * 0.7f)).coerceIn(0f, 1f)
@@ -88,16 +98,16 @@ private fun DrawScope.drawPulse(bars: FloatArray, theme: VizTheme) {
     drawCircle(theme.glow, radius = base * (1f + avg), center = c)
 }
 
-private fun DrawScope.drawWave(wave: FloatArray, theme: VizTheme) {
+private fun DrawScope.drawWave(wave: FloatArray, color: Color, center: Float, span: Float) {
     if (wave.size < 2) return
     val path = Path()
     for (i in wave.indices) {
         val x = i.toFloat() / (wave.size - 1) * size.width
-        val y = (1f - wave[i].coerceIn(0f, 1f)) * size.height
+        val y = (center + (0.5f - wave[i].coerceIn(0f, 1f)) * span) * size.height
         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     drawPath(
-        path, theme.glow,
+        path, color,
         style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
 }
@@ -106,12 +116,13 @@ private fun DrawScope.drawMirror(bars: FloatArray, theme: VizTheme) {
     val n = bars.size
     if (n == 0) return
     val slot = size.width / n
-    val barW = slot * 0.7f
     val mid = size.height / 2f
     for (i in 0 until n) {
-        val h = bars[i].coerceIn(0f, 1f) * mid
+        val level = bars[i].coerceIn(0f, 1f)
+        val barW = slot * (0.45f + level * 0.35f)
+        val h = (0.014f + level * 0.986f) * mid
         drawRect(
-            color = gradient(i.toFloat() / n, theme.stops),
+            color = gradient(i.toFloat() / (n - 1).coerceAtLeast(1), theme.stops),
             topLeft = Offset(i * slot + (slot - barW) / 2f, mid - h),
             size = Size(barW, h * 2f)
         )
@@ -124,10 +135,11 @@ private fun DrawScope.drawDots(bars: FloatArray, theme: VizTheme) {
     val rows = 16
     val cw = size.width / cols
     val rh = size.height / rows
-    val r = min(cw, rh) * 0.32f
     for (c in 0 until cols) {
-        val lit = (bars[c].coerceIn(0f, 1f) * rows).roundToInt()
-        val color = gradient(c.toFloat() / cols, theme.stops)
+        val level = bars[c].coerceIn(0f, 1f)
+        val lit = (level * rows).roundToInt()
+        val r = min(cw, rh) * (0.24f + level * 0.14f)
+        val color = gradient(c.toFloat() / (cols - 1).coerceAtLeast(1), theme.stops)
         for (row in 0 until rows) {
             drawCircle(
                 color = if (row < lit) color else color.copy(alpha = 0.08f),
