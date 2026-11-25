@@ -52,11 +52,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.awaitPointerEvent
-import androidx.compose.ui.input.pointer.awaitPointerEventScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -396,4 +395,4 @@ private fun fmt(ms: Int): String {
 
 // Clip helper: Modifier.clip with a shape, named to avoid clashing with the overload import.
 private fun Modifier.clip2(shape: androidx.compose.ui.graphics.Shape): Modifier =
-    this.then(Modifier.clip(shape))
+    this.clip(shape)
