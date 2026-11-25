@@ -48,12 +48,6 @@ class AudioEngine(private val context: Context) {
         val FFT_OPTIONS = intArrayOf(512, 1024, 2048)
         private const val RATE = 44100
         private const val TAG = "Lumen"
-        // Same mapping as the web AnalyserNode: minDecibels -92, maxDecibels -18.
-        private const val MIN_DB = -92f
-        private const val MAX_DB = -18f
-        // Fast attack so bars follow the beat; slower release so they fall smoothly.
-        private const val ATTACK = 0.6f
-        private const val RELEASE = 0.15f
     }
 
     @Volatile var fftSize = 1024
@@ -64,6 +58,8 @@ class AudioEngine(private val context: Context) {
     private val latestRight = FloatArray(MAX_FFT)
     private var latestSampleCount = 0
     private val smooth = FloatArray(BARS)
+    private var lastFrameMs: Long? = null
+    private var elapsedMs = 1000f / 90f
     @Volatile private var running = false
     @Volatile private var source = AudioSource.DEMO
     @Volatile private var idle = false
@@ -92,6 +88,7 @@ class AudioEngine(private val context: Context) {
         stop()
         source = src
         smooth.fill(0f)
+        lastFrameMs = null
         return try {
             when (src) {
                 AudioSource.DEMO -> null
@@ -181,9 +178,12 @@ class AudioEngine(private val context: Context) {
 
     // ---- per-frame output ---------------------------------------------------
 
-    fun frame(nowMs: Long, sens: Float, milkdrop: Boolean = false): Frame =
-        if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
+    fun frame(nowMs: Long, sens: Float, milkdrop: Boolean = false): Frame {
+        elapsedMs = lastFrameMs?.let { (nowMs - it).coerceAtLeast(0L).toFloat() } ?: (1000f / 90f)
+        lastFrameMs = nowMs
+        return if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
         else render(nowMs, sens, milkdrop)
+    }
 
     private fun render(nowMs: Long, sens: Float, milkdrop: Boolean): Frame = when (source) {
         AudioSource.DEMO -> synthFrame(nowMs, sens)
@@ -395,7 +395,15 @@ class AudioEngine(private val context: Context) {
             centerWave(leftWave, gain),
             rightWave?.let { centerWave(it, gain) },
             effectiveFftSize = fftLength,
-            milkdropAudio = if (milkdrop) MilkdropAudio(leftWindow, rightWindow, sampleRate) else null,
+            milkdropAudio = if (milkdrop) {
+                val limit = max(1f, max(leftWindow.maxOf { abs(it) }, rightWindow?.maxOf { abs(it) } ?: 0f) * sensitivity)
+                val gain = sensitivity / limit
+                for (i in leftWindow.indices) leftWindow[i] *= gain
+                if (rightWindow != null) {
+                    for (i in rightWindow.indices) rightWindow[i] *= gain
+                }
+                MilkdropAudio(leftWindow, rightWindow, sampleRate)
+            } else null,
         )
     }
 
@@ -404,6 +412,9 @@ class AudioEngine(private val context: Context) {
         val lowHz = 60f
         val highHz = min(12_000f, binHz * magnitudes.size)
         val logarithmicRange = highHz / lowHz
+        val gainDb = 20f * log10(sensitivity)
+        val attack = AudioResponse.weight(elapsedMs, rising = true)
+        val release = AudioResponse.weight(elapsedMs, rising = false)
         return FloatArray(BARS) { i ->
             val start = lowHz * logarithmicRange.pow(i.toFloat() / BARS) / binHz
             val end = lowHz * logarithmicRange.pow((i + 1f) / BARS) / binHz
@@ -412,10 +423,8 @@ class AudioEngine(private val context: Context) {
             var peak = 0f
             for (bin in lo until hi) peak = max(peak, magnitudes[bin])
             val db = 20f * log10(max(peak, 1e-9f))
-            val level = ((db - MIN_DB) / (MAX_DB - MIN_DB)).coerceIn(0f, 1f)
-            // A soft knee keeps loud bands moving at high sensitivity.
-            val response = 1f - (1f - level).pow(sensitivity)
-            val rate = if (response > smooth[i]) ATTACK else RELEASE
+            val response = AudioResponse.level(db, gainDb)
+            val rate = if (response > smooth[i]) attack else release
             smooth[i] += (response - smooth[i]) * rate
             smooth[i]
         }

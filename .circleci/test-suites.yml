@@ -1,6 +1,6 @@
 ---
 name: lumen unit tests
-discover: printf '%s\n' com.lumen.viz.audio.FftTest
+discover: printf '%s\n' com.lumen.viz.audio.FftTest com.lumen.viz.audio.AudioResponseTest
 run: bash .circleci/run-unit-tests.sh "<< outputs.junit-directory >>" << test.atoms >>
 outputs:
   junit-directory: build/circleci-test-results

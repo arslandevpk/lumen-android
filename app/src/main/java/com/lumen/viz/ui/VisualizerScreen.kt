@@ -5,6 +5,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import android.view.HapticFeedbackConstants
+import androidx.compose.ui.platform.LocalView
+import com.lumen.viz.audio.AudioResponse
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -111,22 +114,24 @@ fun VisualizerScreen(
     var midC by rememberSaveable { mutableStateOf(0xFFFF2BD6.toInt()) }
     var highC by rememberSaveable { mutableStateOf(0xFFFFE14D.toInt()) }
     var band by rememberSaveable { mutableStateOf(0) }
-    var sens by rememberSaveable { mutableStateOf(1f) }
+    var sensitivityStep by rememberSaveable { mutableStateOf(AudioResponse.NEUTRAL) }
+    val sliderView = LocalView.current
     var showFft by remember { mutableStateOf(false) }
     var wheelOpen by rememberSaveable { mutableStateOf(false) }
 
     var intro by remember { mutableStateOf(true) }
     var activity by remember { mutableStateOf(0) }
     var chrome by remember { mutableStateOf(true) }
-    // null = automatic (fades after 3.2 s); true/false = set by the last tap on the visualiser.
     var pinned by remember { mutableStateOf<Boolean?>(null) }
+    var fullscreenToolbar by remember(fullscreen) { mutableStateOf(true) }
+    var sensitivityDragging by remember(fullscreen) { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
     var time by remember { mutableStateOf(0 to 0) }
     var frame by remember {
         mutableStateOf(Frame(FloatArray(AudioEngine.BARS), FloatArray(AudioEngine.WAVE)))
     }
-    val sensNow by rememberUpdatedState(sens)
+    val sensNow by rememberUpdatedState(AudioResponse.gain(sensitivityStep.toFloat()))
     val modeNow by rememberUpdatedState(mode)
 
     val theme: VizTheme = if (themeId == "custom") {
@@ -140,14 +145,20 @@ fun VisualizerScreen(
         delay(3200)
         chrome = false
     }
+    LaunchedEffect(fullscreen, fullscreenToolbar, activity, showFft, sensitivityDragging) {
+        if (fullscreen && fullscreenToolbar && !showFft && !sensitivityDragging) {
+            delay(8000)
+            fullscreenToolbar = false
+        }
+    }
     LaunchedEffect(Unit) {
         delay(5200)
         intro = false
     }
     LaunchedEffect(Unit) {
         while (true) {
-            withFrameMillis {
-                frame = engine.frame(System.currentTimeMillis(), sensNow, modeNow == VizMode.REFLECTIONS)
+            withFrameMillis { frameMs ->
+                frame = engine.frame(frameMs, sensNow, modeNow == VizMode.REFLECTIONS)
                 playing = engine.isPlaying()
                 val (p, d) = engine.position()
                 time = p to d
@@ -156,17 +167,21 @@ fun VisualizerScreen(
         }
     }
 
-    val showChrome = pinned ?: (chrome || error != null)
+    val showChrome = if (fullscreen) fullscreenToolbar else pinned ?: (chrome || error != null)
     val showChromeNow by rememberUpdatedState(showChrome)
 
     Box(
         Modifier
             .fillMaxSize()
             .background(BG)
-            .pointerInput(Unit) {
+            .pointerInput(fullscreen) {
                 detectTapGestures(onTap = {
                     intro = false
-                    pinned = !showChromeNow
+                    if (fullscreen) {
+                        fullscreenToolbar = !showChromeNow
+                    } else {
+                        pinned = !showChromeNow
+                    }
                 })
             }
     ) {
@@ -352,9 +367,21 @@ fun VisualizerScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Slider(
-                            value = sens,
-                            onValueChange = { sens = (Math.round(it / 0.05f) * 0.05f).coerceIn(0.4f, 2.4f) },
-                            valueRange = 0.4f..2.4f, steps = 39,
+                            value = sensitivityStep.toFloat(),
+                            onValueChange = { value ->
+                                val step = value.roundToInt()
+                                if (step != sensitivityStep) {
+                                    sensitivityStep = step
+                                    sensitivityDragging = true
+                                    sliderView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                }
+                            },
+                            onValueChangeFinished = {
+                                sensitivityDragging = false
+                                if (fullscreen) activity++
+                            },
+                            valueRange = 0f..AudioResponse.STEPS.toFloat(),
+                            steps = AudioResponse.STEPS - 1,
                             modifier = Modifier.widthIn(min = 112.dp, max = 160.dp),
                             colors = SliderDefaults.colors(thumbColor = FG, activeTrackColor = ACCENT,
                                 inactiveTrackColor = FG.copy(alpha = 0.12f)),

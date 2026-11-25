@@ -16,6 +16,7 @@ Java_com_lumen_viz_ui_MilkdropNative_create(JNIEnv* env, jobject, jstring preset
     if (!path) return 0;
     auto instance = projectm_create();
     if (instance) {
+        projectm_set_mesh_size(instance, 48, 40);
         bool failed = false;
         projectm_set_preset_switch_failed_event_callback(instance,
             [](const char*, const char* message, void* data) {
