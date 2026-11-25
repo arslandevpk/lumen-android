@@ -28,6 +28,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_shared"
+                targets += "lumen_milkdrop"
             }
         }
     }
