@@ -1,0 +1,100 @@
+package com.lumen.viz.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import com.lumen.viz.audio.Frame
+import com.lumen.viz.model.VizMode
+import com.lumen.viz.model.VizTheme
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+
+@Composable
+fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Modifier) {
+    Canvas(modifier) {
+        when (mode) {
+            VizMode.BARS -> drawBars(frame.bars, theme)
+            VizMode.ORBIT -> drawOrbit(frame.bars, theme)
+            VizMode.PULSE -> drawPulse(frame.bars, theme)
+            VizMode.WAVE -> drawWave(frame.wave, theme)
+        }
+    }
+}
+
+private fun gradient(t: Float, stops: List<Color>): Color {
+    val x = t.coerceIn(0f, 1f)
+    return if (x < 0.5f) lerp(stops[0], stops[1], x * 2f) else lerp(stops[1], stops[2], (x - 0.5f) * 2f)
+}
+
+private fun DrawScope.drawBars(bars: FloatArray, theme: VizTheme) {
+    val n = bars.size
+    if (n == 0) return
+    val slot = size.width / n
+    val barW = slot * 0.7f
+    for (i in 0 until n) {
+        val h = bars[i].coerceIn(0f, 1f) * size.height
+        drawRect(
+            color = gradient(i.toFloat() / n, theme.stops),
+            topLeft = Offset(i * slot + (slot - barW) / 2f, size.height - h),
+            size = Size(barW, h)
+        )
+    }
+}
+
+private fun DrawScope.drawOrbit(bars: FloatArray, theme: VizTheme) {
+    val n = bars.size
+    if (n == 0) return
+    val c = Offset(size.width / 2f, size.height / 2f)
+    val base = min(size.width, size.height) * 0.2f
+    for (i in 0 until n) {
+        val a = (i.toFloat() / n) * 2f * PI.toFloat()
+        val r = base + bars[i].coerceIn(0f, 1f) * base * 1.6f
+        val p1 = Offset(c.x + cos(a) * base, c.y + sin(a) * base)
+        val p2 = Offset(c.x + cos(a) * r, c.y + sin(a) * r)
+        drawLine(
+            color = gradient(i.toFloat() / n, theme.stops),
+            start = p1, end = p2, strokeWidth = 6f, cap = StrokeCap.Round
+        )
+    }
+    drawCircle(theme.glow.copy(alpha = 0.5f), radius = base * 0.6f, center = c)
+}
+
+private fun DrawScope.drawPulse(bars: FloatArray, theme: VizTheme) {
+    val avg = if (bars.isEmpty()) 0f else bars.average().toFloat()
+    val c = Offset(size.width / 2f, size.height / 2f)
+    val base = min(size.width, size.height) * 0.12f
+    for (k in 0 until 6) {
+        val r = base * (1f + k * 0.6f) * (1f + avg * 1.2f)
+        val alpha = ((1f - k / 6f) * (0.3f + avg * 0.7f)).coerceIn(0f, 1f)
+        drawCircle(
+            color = gradient(k / 6f, theme.stops).copy(alpha = alpha),
+            radius = r, center = c, style = Stroke(width = 8f)
+        )
+    }
+    drawCircle(theme.glow, radius = base * (1f + avg), center = c)
+}
+
+private fun DrawScope.drawWave(wave: FloatArray, theme: VizTheme) {
+    if (wave.size < 2) return
+    val path = Path()
+    for (i in wave.indices) {
+        val x = i.toFloat() / (wave.size - 1) * size.width
+        val y = (1f - wave[i].coerceIn(0f, 1f)) * size.height
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    drawPath(
+        path, theme.glow,
+        style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    )
+}

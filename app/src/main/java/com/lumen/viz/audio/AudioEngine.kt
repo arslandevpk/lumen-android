@@ -1,0 +1,190 @@
+package com.lumen.viz.audio
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.media.audiofx.Visualizer
+import android.media.projection.MediaProjection
+import android.net.Uri
+import com.lumen.viz.model.AudioSource
+import kotlin.math.sqrt
+
+data class Frame(val bars: FloatArray, val wave: FloatArray)
+
+class AudioEngine(private val context: Context) {
+
+    companion object {
+        const val N = 1024          // FFT / capture size
+        const val BARS = 48
+        const val WAVE = 256
+        private const val RATE = 44100
+    }
+
+    private val lock = Any()
+    private var latest = FloatArray(N)          // latest PCM frame in -1..1 (mic / internal)
+    @Volatile private var running = false
+    @Volatile private var source = AudioSource.DEMO
+
+    private var record: AudioRecord? = null
+    private var thread: Thread? = null
+    private var player: MediaPlayer? = null
+    private var viz: Visualizer? = null
+    private val fileFft = ByteArray(N)
+    private val fileWave = ByteArray(N)
+
+    /** Returns null on success, or an error message for the UI. */
+    fun start(src: AudioSource, fileUri: Uri? = null): String? {
+        stop()
+        source = src
+        return try {
+            when (src) {
+                AudioSource.DEMO -> null
+                AudioSource.MIC -> { startRecord(buildMic()); null }
+                AudioSource.INTERNAL -> {
+                    val proj: MediaProjection = ProjectionService.projection
+                        ?: return "Screen capture not granted"
+                    startRecord(buildInternal(proj))
+                    null
+                }
+                AudioSource.FILE -> {
+                    val uri = fileUri ?: return "No file picked"
+                    startFile(uri)
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            stop()
+            "Failed to start: ${e.message}"
+        }
+    }
+
+    fun stop() {
+        running = false
+        try { record?.stop() } catch (_: Exception) {}
+        record?.release()
+        record = null
+        thread = null
+        viz?.setEnabled(false)
+        viz?.release()
+        viz = null
+        player?.let {
+            try { it.stop() } catch (_: Exception) {}
+            it.release()
+        }
+        player = null
+        synchronized(lock) { latest.fill(0f) }
+    }
+
+    /** Called once per display frame. */
+    fun frame(nowMs: Long, sens: Float): Frame = when (source) {
+        AudioSource.DEMO -> Frame(Synth.spectrum(nowMs, BARS, sens), Synth.wave(nowMs, WAVE, sens))
+        AudioSource.MIC, AudioSource.INTERNAL -> {
+            val s = synchronized(lock) { latest.copyOf() }
+            Frame(barsFrom(Fft.magnitudes(s), sens), waveFrom(s, sens))
+        }
+        AudioSource.FILE -> fileFrame(sens)
+    }
+
+    // ---- sources -----------------------------------------------------------
+
+    @SuppressLint("MissingPermission")
+    private fun buildMic(): AudioRecord {
+        val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        return AudioRecord(
+            MediaRecorder.AudioSource.MIC, RATE, AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT, maxOf(min, N * 4)
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun buildInternal(proj: MediaProjection): AudioRecord {
+        val config = AudioPlaybackCaptureConfiguration.Builder(proj)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .build()
+        val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(RATE)
+            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            .build()
+        return AudioRecord.Builder()
+            .setAudioPlaybackCaptureConfig(config)
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(N * 4 * 4)
+            .build()
+    }
+
+    private fun startRecord(rec: AudioRecord) {
+        record = rec
+        running = true
+        rec.startRecording()
+        thread = Thread {
+            val buf = ShortArray(N)
+            while (running) {
+                val r = rec.read(buf, 0, N)
+                if (r > 0) {
+                    synchronized(lock) {
+                        for (i in 0 until r) latest[i] = buf[i] / 32768f
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+    private fun startFile(uri: Uri) {
+        val mp = MediaPlayer().apply {
+            setDataSource(context, uri)
+            prepare()
+            isLooping = true
+            start()
+        }
+        player = mp
+        viz = Visualizer(mp.audioSessionId).apply {
+            captureSize = N
+            setEnabled(true)
+        }
+    }
+
+    // ---- frame helpers -----------------------------------------------------
+
+    private fun fileFrame(sens: Float): Frame {
+        val v = viz ?: return Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
+        v.getFft(fileFft)
+        v.getWaveForm(fileWave)
+        val mags = FloatArray(N / 2) { k ->
+            val re = fileFft[2 * k].toFloat()
+            val im = fileFft[2 * k + 1].toFloat()
+            sqrt(re * re + im * im) / 128f / (N / 4f)
+        }
+        val step = N / WAVE
+        val wave = FloatArray(WAVE) { ((fileWave[it * step].toInt() and 0xFF) / 255f) }
+        return Frame(barsFrom(mags, sens), wave)
+    }
+
+    /** Log-spaced band averages, compressed with sqrt to match the web visualizer's feel. */
+    private fun barsFrom(mags: FloatArray, sens: Float): FloatArray {
+        val out = FloatArray(BARS)
+        val n = mags.size
+        for (i in 0 until BARS) {
+            val t0 = i.toFloat() / BARS
+            val t1 = (i + 1).toFloat() / BARS
+            val lo = (t0 * t0 * n).toInt().coerceIn(0, n - 1)
+            val hi = (t1 * t1 * n).toInt().coerceIn(lo + 1, n)
+            var sum = 0f
+            for (j in lo until hi) sum += mags[j]
+            out[i] = (sqrt(sum / (hi - lo)) * 400f * sens).coerceIn(0f, 1f)
+        }
+        return out
+    }
+
+    private fun waveFrom(s: FloatArray, sens: Float): FloatArray {
+        val step = N / WAVE
+        return FloatArray(WAVE) { (0.5f + s[it * step] * 0.5f * sens).coerceIn(0f, 1f) }
+    }
+}
