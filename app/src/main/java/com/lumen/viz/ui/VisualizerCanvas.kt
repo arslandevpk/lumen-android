@@ -18,6 +18,7 @@ import com.lumen.viz.model.VizTheme
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
@@ -28,6 +29,8 @@ fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Mod
             VizMode.ORBIT -> drawOrbit(frame.bars, theme)
             VizMode.PULSE -> drawPulse(frame.bars, theme)
             VizMode.WAVE -> drawWave(frame.wave, theme)
+            VizMode.MIRROR -> drawMirror(frame.bars, theme)
+            VizMode.DOTS -> drawDots(frame.bars, theme)
         }
     }
 }
@@ -97,4 +100,40 @@ private fun DrawScope.drawWave(wave: FloatArray, theme: VizTheme) {
         path, theme.glow,
         style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
+}
+
+private fun DrawScope.drawMirror(bars: FloatArray, theme: VizTheme) {
+    val n = bars.size
+    if (n == 0) return
+    val slot = size.width / n
+    val barW = slot * 0.7f
+    val mid = size.height / 2f
+    for (i in 0 until n) {
+        val h = bars[i].coerceIn(0f, 1f) * mid
+        drawRect(
+            color = gradient(i.toFloat() / n, theme.stops),
+            topLeft = Offset(i * slot + (slot - barW) / 2f, mid - h),
+            size = Size(barW, h * 2f)
+        )
+    }
+}
+
+private fun DrawScope.drawDots(bars: FloatArray, theme: VizTheme) {
+    val cols = bars.size
+    if (cols == 0) return
+    val rows = 16
+    val cw = size.width / cols
+    val rh = size.height / rows
+    val r = min(cw, rh) * 0.32f
+    for (c in 0 until cols) {
+        val lit = (bars[c].coerceIn(0f, 1f) * rows).roundToInt()
+        val color = gradient(c.toFloat() / cols, theme.stops)
+        for (row in 0 until rows) {
+            drawCircle(
+                color = if (row < lit) color else color.copy(alpha = 0.08f),
+                radius = r,
+                center = Offset(c * cw + cw / 2f, size.height - (row + 0.5f) * rh),
+            )
+        }
+    }
 }

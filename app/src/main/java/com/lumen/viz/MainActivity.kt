@@ -36,7 +36,13 @@ class MainActivity : ComponentActivity() {
     ) { granted ->
         val src = pending
         pending = null
-        if (granted && src != null) choose(src) else error = "Microphone permission was denied."
+        if (granted && src != null) {
+            choose(src)
+        } else {
+            error = "Microphone permission was denied."
+            selected = AudioSource.DEMO
+            engine.goIdle()
+        }
     }
 
     private val filePicker = registerForActivityResult(
@@ -62,6 +68,8 @@ class MainActivity : ComponentActivity() {
             ProjectionService.start(this, res.resultCode, data)
         } else {
             error = "Screen capture permission was denied."
+            selected = AudioSource.DEMO
+            engine.goIdle()
         }
     }
 
@@ -92,6 +100,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun choose(src: AudioSource) {
+        if (src == selected && src != AudioSource.DEMO) {
+            engine.goIdle()
+            selected = AudioSource.DEMO
+            fileName = null
+            error = null
+            return
+        }
         val needsMic = src == AudioSource.MIC || src == AudioSource.INTERNAL
         if (needsMic && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED

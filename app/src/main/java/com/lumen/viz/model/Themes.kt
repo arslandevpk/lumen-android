@@ -24,6 +24,9 @@ object Themes {
     val all = listOf(seafoam, ember, ice, mono, moss)
 }
 
-enum class VizMode(val label: String) { BARS("Bars"), ORBIT("Orbit"), PULSE("Pulse"), WAVE("Wave") }
+enum class VizMode(val label: String) {
+    BARS("Bars"), ORBIT("Orbit"), PULSE("Pulse"), WAVE("Wave"),
+    MIRROR("Mirror"), DOTS("Dots")
+}
 
 enum class AudioSource { DEMO, MIC, FILE, INTERNAL }

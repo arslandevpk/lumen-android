@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -386,6 +388,8 @@ private fun modeIcon(m: VizMode): ImageVector = when (m) {
     VizMode.ORBIT -> Icons.Filled.RadioButtonChecked
     VizMode.PULSE -> Icons.Filled.Sensors
     VizMode.WAVE -> Icons.Filled.Waves
+    VizMode.MIRROR -> Icons.Filled.Equalizer
+    VizMode.DOTS -> Icons.Filled.GridOn
 }
 
 private fun fmt(ms: Int): String {

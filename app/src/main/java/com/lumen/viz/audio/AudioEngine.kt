@@ -29,7 +29,8 @@ class AudioEngine(private val context: Context) {
         // Same mapping as the web AnalyserNode: minDecibels -92, maxDecibels -18, smoothing 0.8.
         private const val MIN_DB = -92f
         private const val MAX_DB = -18f
-        private const val SMOOTHING = 0.8f
+        private const val ATTACK = 0.6f
+        private const val RELEASE = 0.15f
     }
 
     private val lock = Any()
@@ -37,6 +38,7 @@ class AudioEngine(private val context: Context) {
     private val smooth = FloatArray(N / 2)
     @Volatile private var running = false
     @Volatile private var source = AudioSource.DEMO
+    @Volatile private var idle = false
 
     private var record: AudioRecord? = null
     private var thread: Thread? = null
@@ -46,7 +48,19 @@ class AudioEngine(private val context: Context) {
     private val fileWave = ByteArray(N)
 
     /** Returns null on success, or an error message for the UI. */
+    /** Silent state: no audio flowing, so bars sit at zero. */
+    fun goIdle() {
+        stop()
+        idle = true
+    }
+
     fun start(src: AudioSource, fileUri: Uri? = null): String? {
+        val err = startSource(src, fileUri)
+        idle = err != null
+        return err
+    }
+
+    private fun startSource(src: AudioSource, fileUri: Uri?): String? {
         stop()
         source = src
         smooth.fill(0f)
@@ -119,7 +133,11 @@ class AudioEngine(private val context: Context) {
     // ---- per-frame output ---------------------------------------------------
 
     /** Called once per display frame. Falls back to the synth like the web version. */
-    fun frame(nowMs: Long, sens: Float): Frame = when (source) {
+    fun frame(nowMs: Long, sens: Float): Frame =
+        if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
+        else render(nowMs, sens)
+
+    private fun render(nowMs: Long, sens: Float): Frame = when (source) {
         AudioSource.DEMO -> synthFrame(nowMs, sens)
         AudioSource.MIC, AudioSource.INTERNAL -> {
             val s = synchronized(lock) { latest.copyOf() }
@@ -207,9 +225,12 @@ class AudioEngine(private val context: Context) {
         return Frame(barsFrom(toBytes(smoothed(mags)), sens), wave)
     }
 
-    /** Linear magnitudes -> smoothed linear magnitudes (web smoothingTimeConstant 0.8). */
+    /** Per-bin attack/release smoothing on linear magnitudes. */
     private fun smoothed(cur: FloatArray): FloatArray {
-        for (i in cur.indices) smooth[i] = SMOOTHING * smooth[i] + (1f - SMOOTHING) * cur[i]
+        for (i in cur.indices) {
+            val k = if (cur[i] > smooth[i]) ATTACK else RELEASE
+            smooth[i] += (cur[i] - smooth[i]) * k
+        }
         return smooth
     }
 
