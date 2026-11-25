@@ -6,6 +6,9 @@ workflows:
     environment:
       java: 17
     scripts:
+      - name: Install Android native toolchain
+        script: |
+          sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
       - name: Build debug APK
         script: |
           gradle assembleDebug

@@ -27,18 +27,21 @@ fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Mod
         when (mode) {
             VizMode.BARS -> drawBars(frame.bars, theme)
             VizMode.ORBIT -> drawOrbit(frame.bars, theme)
-            VizMode.PULSE -> drawPulse(frame.bars, theme)
+            VizMode.PULSE -> drawPulse(frame.intensity, theme)
             VizMode.WAVE -> {
                 val right = frame.rightWave
                 if (right == null) {
-                    drawWave(frame.wave, theme.glow, 0.5f, 1f)
+                    drawWave(frame.wave, theme.glow, 0.5f, 1f, frame.intensity)
                 } else {
-                    drawWave(frame.wave, theme.stops.first(), 0.25f, 0.5f)
-                    drawWave(right, theme.stops.last(), 0.75f, 0.5f)
+                    drawWave(frame.wave, theme.stops.first(), 0.25f, 0.5f, frame.intensity)
+                    drawWave(right, theme.stops.last(), 0.75f, 0.5f, frame.intensity)
                 }
             }
             VizMode.MIRROR -> drawMirror(frame.bars, theme)
             VizMode.DOTS -> drawDots(frame.bars, theme)
+            VizMode.RIBBON -> drawStereoRibbon(frame, theme)
+            VizMode.PRISM -> drawPrism(frame, theme)
+            VizMode.REFLECTIONS -> Unit
         }
     }
 }
@@ -83,32 +86,37 @@ private fun DrawScope.drawOrbit(bars: FloatArray, theme: VizTheme) {
     drawCircle(theme.glow.copy(alpha = 0.5f), radius = base * 0.6f, center = c)
 }
 
-private fun DrawScope.drawPulse(bars: FloatArray, theme: VizTheme) {
-    val avg = if (bars.isEmpty()) 0f else bars.average().toFloat()
+private fun DrawScope.drawPulse(intensity: Float, theme: VizTheme) {
     val c = Offset(size.width / 2f, size.height / 2f)
-    val base = min(size.width, size.height) * 0.06f
+    val extent = min(size.width, size.height)
+    val outerRadius = extent * (0.15f + intensity * 0.31f)
+    val lineWidth = extent * (0.008f + intensity * 0.012f)
     for (k in 0 until 6) {
-        val r = base * (1f + k * 0.6f) * (1f + avg * 1.2f)
-        val alpha = ((1f - k / 6f) * (0.3f + avg * 0.7f)).coerceIn(0f, 1f)
+        val position = k / 5f
+        val radius = outerRadius * (0.25f + position * 0.75f)
+        val alpha = (1f - position * 0.8f) * (0.3f + intensity * 0.7f)
         drawCircle(
-            color = gradient(k / 6f, theme.stops).copy(alpha = alpha),
-            radius = r, center = c, style = Stroke(width = 8f)
+            color = gradient(position, theme.stops).copy(alpha = alpha),
+            radius = radius, center = c, style = Stroke(width = lineWidth),
         )
     }
-    drawCircle(theme.glow, radius = base * (1f + avg), center = c)
+    drawCircle(theme.glow, radius = outerRadius * 0.25f, center = c)
 }
 
-private fun DrawScope.drawWave(wave: FloatArray, color: Color, center: Float, span: Float) {
+private fun DrawScope.drawWave(
+    wave: FloatArray, color: Color, center: Float, span: Float, intensity: Float,
+) {
     if (wave.size < 2) return
     val path = Path()
     for (i in wave.indices) {
         val x = i.toFloat() / (wave.size - 1) * size.width
-        val y = (center + (0.5f - wave[i].coerceIn(0f, 1f)) * span) * size.height
+        val y = (center + (0.5f - wave[i].coerceIn(0f, 1f)) * span * intensity) * size.height
         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
+    val lineWidth = min(size.width, size.height) * (0.004f + intensity * 0.009f)
     drawPath(
         path, color,
-        style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        style = Stroke(width = lineWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
     )
 }
 
@@ -148,4 +156,104 @@ private fun DrawScope.drawDots(bars: FloatArray, theme: VizTheme) {
             )
         }
     }
+}
+
+
+private fun DrawScope.drawStereoRibbon(frame: Frame, theme: VizTheme) {
+    val right = frame.rightWave
+    if (right == null) {
+        drawRibbon(frame.wave, 0.5f, frame.intensity, theme.glow)
+    } else {
+        drawRibbon(frame.wave, 0.39f, frame.intensity, theme.stops.first())
+        drawRibbon(right, 0.61f, frame.intensity, theme.stops.last())
+    }
+}
+
+private fun DrawScope.drawRibbon(wave: FloatArray, baseline: Float, intensity: Float, color: Color) {
+    if (wave.size < 2) return
+    val extent = min(size.width, size.height)
+    val centers = List(wave.size) { i ->
+        val x = i.toFloat() / wave.lastIndex * size.width
+        val sample = (wave[(i - 1).coerceAtLeast(0)] + wave[i] * 2f +
+            wave[(i + 1).coerceAtMost(wave.lastIndex)]) * 0.25f
+        Offset(x, size.height * baseline + (0.5f - sample) * extent * intensity * 0.48f)
+    }
+    val thickness = extent * (0.002f + intensity * 0.027f)
+    for (layer in 3 downTo 1) {
+        val spread = thickness * layer
+        val upper = centers.mapIndexed { i, center ->
+            center.copy(y = center.y - spread * (0.5f + wave[i]))
+        }
+        val lower = centers.mapIndexed { i, center ->
+            center.copy(y = center.y + spread * (1.5f - wave[i]))
+        }
+        val ribbon = Path().apply {
+            moveTo(upper.first().x, upper.first().y)
+            traceRibbon(upper)
+            lineTo(lower.last().x, lower.last().y)
+            traceRibbon(lower.asReversed())
+            close()
+        }
+        drawPath(ribbon, color.copy(alpha = 0.34f / layer))
+    }
+    val trace = Path().apply {
+        moveTo(centers.first().x, centers.first().y)
+        traceRibbon(centers)
+    }
+    drawPath(trace, lerp(color, Color.White, 0.38f),
+        style = Stroke(width = extent * (0.002f + 0.002f * intensity), cap = StrokeCap.Round))
+}
+
+private fun Path.traceRibbon(points: List<Offset>) {
+    for (i in 1 until points.lastIndex) {
+        val point = points[i]
+        val next = points[i + 1]
+        quadraticBezierTo(point.x, point.y, (point.x + next.x) * 0.5f, (point.y + next.y) * 0.5f)
+    }
+    lineTo(points.last().x, points.last().y)
+}
+
+private fun DrawScope.drawPrism(frame: Frame, theme: VizTheme) {
+    val bands = frame.bars
+    if (bands.size < 3) return
+    val split = bands.size / 3
+    val bass = bands.take(split).maxOrNull() ?: 0f
+    val mids = bands.drop(split).take(split).maxOrNull() ?: 0f
+    val treble = bands.drop(split * 2).maxOrNull() ?: 0f
+    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+    val extent = min(size.width, size.height)
+    val length = extent * (0.24f + 0.13f * frame.intensity + 0.09f * bass)
+    val hub = center + Offset(length * (0.12f - mids * 0.22f), length * 0.16f)
+    val facets = 12
+    val outer = List(facets) { i ->
+        val angle = -PI.toFloat() * 0.5f + i * 2f * PI.toFloat() / facets
+        val radius = length * (if (i % 3 == 0) 1f else 0.54f + mids * 0.20f)
+        center + Offset(cos(angle) * radius, sin(angle) * radius)
+    }
+    val inner = outer.mapIndexed { i, point ->
+        hub + (point - hub) * (if (i % 2 == 0) 0.51f else 0.68f)
+    }
+    for (i in outer.indices) {
+        val next = (i + 1) % facets
+        val accent = gradient(i.toFloat() / outer.lastIndex, theme.stops)
+        drawFacet(hub, inner[i], inner[next], lerp(accent, theme.glow, 0.45f).copy(alpha = 0.28f + mids * 0.35f))
+        drawFacet(inner[i], outer[i], outer[next], accent.copy(alpha = 0.38f + frame.intensity * 0.25f))
+        drawFacet(inner[i], outer[next], inner[next], lerp(accent, Color.White, 0.20f).copy(alpha = 0.52f))
+        val highlight = lerp(accent, Color.White, 0.25f + treble * 0.50f)
+        drawLine(highlight.copy(alpha = 0.13f + treble * 0.17f), outer[i], outer[next],
+            strokeWidth = extent * (0.008f + treble * 0.018f))
+        drawLine(highlight, outer[i], outer[next], strokeWidth = extent * (0.002f + treble * 0.003f))
+        drawLine(highlight.copy(alpha = 0.38f + treble * 0.42f), inner[i], outer[next],
+            strokeWidth = extent * 0.002f)
+    }
+}
+
+private fun DrawScope.drawFacet(a: Offset, b: Offset, c: Offset, color: Color) {
+    val path = Path().apply {
+        moveTo(a.x, a.y)
+        lineTo(b.x, b.y)
+        lineTo(c.x, c.y)
+        close()
+    }
+    drawPath(path, color)
 }

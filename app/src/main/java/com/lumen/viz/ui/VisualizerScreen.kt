@@ -127,6 +127,7 @@ fun VisualizerScreen(
         mutableStateOf(Frame(FloatArray(AudioEngine.BARS), FloatArray(AudioEngine.WAVE)))
     }
     val sensNow by rememberUpdatedState(sens)
+    val modeNow by rememberUpdatedState(mode)
 
     val theme: VizTheme = if (themeId == "custom") {
         Themes.custom(Color(lowC), Color(midC), Color(highC))
@@ -146,7 +147,7 @@ fun VisualizerScreen(
     LaunchedEffect(Unit) {
         while (true) {
             withFrameMillis {
-                frame = engine.frame(System.currentTimeMillis(), sensNow)
+                frame = engine.frame(System.currentTimeMillis(), sensNow, modeNow == VizMode.REFLECTIONS)
                 playing = engine.isPlaying()
                 val (p, d) = engine.position()
                 time = p to d
@@ -170,14 +171,16 @@ fun VisualizerScreen(
             }
     ) {
         // Windowed view is zoomed out; fullscreen fills the screen.
-        VisualizerCanvas(
-            frame, mode, theme,
-            Modifier.fillMaxSize().graphicsLayer {
-                val z = if (fullscreen) 1f else 0.82f
-                scaleX = z
-                scaleY = z
-            },
-        )
+        val visualizerModifier = Modifier.fillMaxSize().graphicsLayer {
+            val z = if (fullscreen) 1f else 0.82f
+            scaleX = z
+            scaleY = z
+        }
+        if (mode == VizMode.REFLECTIONS) {
+            MilkdropVisualizer(frame.milkdropAudio, visualizerModifier)
+        } else {
+            VisualizerCanvas(frame, mode, theme, visualizerModifier)
+        }
 
         AnimatedVisibility(
             visible = showChrome || intro,
@@ -375,8 +378,17 @@ fun VisualizerScreen(
                 title = { Text("FFT size", color = FG, fontFamily = BODY) },
                 text = {
                     Column {
-                        Text("${AudioEngine.FFT_OPTIONS[idx]}", color = ACCENT,
+                        val actual = frame.effectiveFftSize
+                        Text("${actual ?: fftSize}", color = ACCENT,
                             fontFamily = FontFamily.Monospace, fontSize = 22.sp)
+                        if (actual != null && actual < fftSize) {
+                            Text(
+                                "$fftSize requested. This source currently supplies fewer samples.",
+                                color = MUTED,
+                                fontFamily = BODY,
+                                fontSize = 12.sp,
+                            )
+                        }
                         Slider(
                             value = idx.toFloat(),
                             onValueChange = { v ->
@@ -439,6 +451,9 @@ private fun modeIcon(m: VizMode): ImageVector = when (m) {
     VizMode.WAVE -> Icons.Filled.Waves
     VizMode.MIRROR -> Icons.Filled.Equalizer
     VizMode.DOTS -> Icons.Filled.GridOn
+    VizMode.RIBBON -> Icons.Filled.Waves
+    VizMode.PRISM -> Icons.Filled.Sensors
+    VizMode.REFLECTIONS -> Icons.Filled.GraphicEq
 }
 
 private fun fmt(ms: Int): String {

@@ -21,7 +21,22 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-data class Frame(val bars: FloatArray, val wave: FloatArray, val rightWave: FloatArray? = null)
+data class MilkdropAudio(
+    val left: FloatArray,
+    val right: FloatArray?,
+    val sampleRate: Float,
+)
+
+data class Frame(
+    val bars: FloatArray,
+    val wave: FloatArray,
+    val rightWave: FloatArray? = null,
+    val effectiveFftSize: Int? = null,
+    val milkdropAudio: MilkdropAudio? = null,
+) {
+    // The strongest smoothed band drives whole-frame motion in Pulse and Wave.
+    val intensity: Float = bars.maxOrNull()?.coerceIn(0f, 1f) ?: 0f
+}
 
 class AudioEngine(private val context: Context) {
 
@@ -47,6 +62,7 @@ class AudioEngine(private val context: Context) {
     private val lock = Any()
     private val latestLeft = FloatArray(MAX_FFT)
     private val latestRight = FloatArray(MAX_FFT)
+    private var latestSampleCount = 0
     private val smooth = FloatArray(BARS)
     @Volatile private var running = false
     @Volatile private var source = AudioSource.DEMO
@@ -118,13 +134,18 @@ class AudioEngine(private val context: Context) {
         synchronized(lock) {
             latestLeft.fill(0f)
             latestRight.fill(0f)
+            latestSampleCount = 0
         }
     }
 
     /** Applies immediately to mic/internal, and rebuilds the file visualizer if one is playing. */
     fun setFftSize(n: Int) {
         require(n in FFT_OPTIONS) { "Unsupported FFT size: $n" }
-        fftSize = n
+        if (n == fftSize) return
+        synchronized(lock) {
+            latestSampleCount = 0
+            fftSize = n
+        }
         if (source == AudioSource.FILE && player != null) rebuildVisualizer()
         if (source == AudioSource.INTERNAL && record != null) attachOutputMixVisualizer()
     }
@@ -160,17 +181,18 @@ class AudioEngine(private val context: Context) {
 
     // ---- per-frame output ---------------------------------------------------
 
-    fun frame(nowMs: Long, sens: Float): Frame =
+    fun frame(nowMs: Long, sens: Float, milkdrop: Boolean = false): Frame =
         if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
-        else render(nowMs, sens)
+        else render(nowMs, sens, milkdrop)
 
-    private fun render(nowMs: Long, sens: Float): Frame = when (source) {
+    private fun render(nowMs: Long, sens: Float, milkdrop: Boolean): Frame = when (source) {
         AudioSource.DEMO -> synthFrame(nowMs, sens)
         AudioSource.MIC, AudioSource.INTERNAL -> {
             val n = fftSize
             val stereo = source == AudioSource.INTERNAL
             val (left, right) = synchronized(lock) {
-                latestLeft.copyOf(n) to if (stereo) latestRight.copyOf(n) else null
+                val count = min(n, latestSampleCount)
+                latestLeft.copyOf(count) to if (stereo) latestRight.copyOf(count) else null
             }
             val mix = if (right != null && left.none(::hasSignal) && right.none(::hasSignal)) {
                 readOutputMix()
@@ -179,12 +201,12 @@ class AudioEngine(private val context: Context) {
             }
             if (stereo) outputMixHasSignal = mix != null
             if (mix != null) {
-                signalFrame(mix, null, viz?.samplingRate?.div(1000f) ?: RATE.toFloat(), sens, n)
+                signalFrame(mix, null, viz?.samplingRate?.div(1000f) ?: RATE.toFloat(), sens, n, milkdrop)
             } else {
-                signalFrame(left, right, RATE.toFloat(), sens, n)
+                signalFrame(left, right, RATE.toFloat(), sens, n, milkdrop)
             }
         }
-        AudioSource.FILE -> if (isPlaying()) fileFrame(sens) else synthFrame(nowMs, sens)
+        AudioSource.FILE -> if (isPlaying()) fileFrame(sens, milkdrop) else synthFrame(nowMs, sens)
     }
 
     private fun synthFrame(nowMs: Long, sens: Float) =
@@ -247,7 +269,7 @@ class AudioEngine(private val context: Context) {
                 val frames = r / ch
                 var peak = 0
                 synchronized(lock) {
-                    if (!running || thread !== Thread.currentThread()) return@synchronized
+                    if (!running || thread !== Thread.currentThread() || n != fftSize) return@synchronized
                     val count = min(frames, n)
                     for (i in 0 until count) {
                         val left = buf[i * ch].toInt()
@@ -256,8 +278,7 @@ class AudioEngine(private val context: Context) {
                         latestRight[i] = right / 32768f
                         peak = max(peak, max(abs(left), abs(right)))
                     }
-                    latestLeft.fill(0f, count)
-                    latestRight.fill(0f, count)
+                    latestSampleCount = count
                 }
                 if (peak > CAPTURE_SIGNAL_THRESHOLD * 32768f || (internal && outputMixHasSignal)) {
                     lastSound = System.currentTimeMillis()
@@ -328,7 +349,7 @@ class AudioEngine(private val context: Context) {
 
     // ---- frame helpers ------------------------------------------------------
 
-    private fun fileFrame(sens: Float): Frame {
+    private fun fileFrame(sens: Float, milkdrop: Boolean): Frame {
         val effect = viz ?: return synthFrame(System.currentTimeMillis(), sens)
         if (effect.getWaveForm(fileWave) != Visualizer.SUCCESS) {
             return Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
@@ -336,7 +357,7 @@ class AudioEngine(private val context: Context) {
         val samples = FloatArray(effect.captureSize) { i ->
             ((fileWave[i].toInt() and 0xFF) - 128) / 128f
         }
-        return signalFrame(samples, null, effect.samplingRate / 1000f, sens, fftSize)
+        return signalFrame(samples, null, effect.samplingRate / 1000f, sens, fftSize, milkdrop)
     }
 
     private fun hasSignal(sample: Float): Boolean = abs(sample) > CAPTURE_SIGNAL_THRESHOLD
@@ -346,21 +367,35 @@ class AudioEngine(private val context: Context) {
         right: FloatArray?,
         sampleRate: Float,
         sensitivity: Float,
-        fftLength: Int,
+        requestedFftSize: Int,
+        milkdrop: Boolean,
     ): Frame {
-        val magnitudes = Fft.magnitudes(left.copyOf(fftLength))
-        if (right != null) {
-            val rightMagnitudes = Fft.magnitudes(right.copyOf(fftLength))
+        val available = min(left.size, right?.size ?: left.size)
+        val fftLength = Integer.highestOneBit(min(requestedFftSize, available))
+        if (fftLength < 4) return Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
+
+        val leftWindow = left.copyOfRange(left.size - fftLength, left.size)
+        val rightWindow = right?.copyOfRange(right.size - fftLength, right.size)
+        val magnitudes = Fft.magnitudes(leftWindow)
+        if (rightWindow != null) {
+            val rightMagnitudes = Fft.magnitudes(rightWindow)
             for (i in magnitudes.indices) {
                 val l = magnitudes[i]
                 val r = rightMagnitudes[i]
                 magnitudes[i] = sqrt((l * l + r * r) * 0.5f)
             }
         }
+        val leftWave = sampleWave(leftWindow)
+        val rightWave = rightWindow?.let(::sampleWave)
+        val peak = max(leftWave.maxOf { abs(it) }, rightWave?.maxOf { abs(it) } ?: 0f)
+        // Use one gain for both traces so stereo balance is preserved.
+        val gain = if (peak > CAPTURE_SIGNAL_THRESHOLD) 0.5f / peak else 0f
         return Frame(
             frequencyBands(magnitudes, sampleRate / fftLength, sensitivity),
-            waveFrom(left, sensitivity),
-            right?.let { waveFrom(it, sensitivity) },
+            centerWave(leftWave, gain),
+            rightWave?.let { centerWave(it, gain) },
+            effectiveFftSize = fftLength,
+            milkdropAudio = if (milkdrop) MilkdropAudio(leftWindow, rightWindow, sampleRate) else null,
         )
     }
 
@@ -386,10 +421,11 @@ class AudioEngine(private val context: Context) {
         }
     }
 
-    private fun waveFrom(samples: FloatArray, sensitivity: Float): FloatArray =
-        FloatArray(WAVE) { i ->
-            val index = i * (samples.size - 1) / (WAVE - 1)
-            val value = samples[index] * sensitivity
-            0.5f + value / (2f * (1f + abs(value)))
-        }
+    private fun sampleWave(samples: FloatArray): FloatArray =
+        FloatArray(WAVE) { i -> samples[i * (samples.size - 1) / (WAVE - 1)] }
+
+    private fun centerWave(samples: FloatArray, gain: Float): FloatArray {
+        for (i in samples.indices) samples[i] = 0.5f + samples[i] * gain
+        return samples
+    }
 }

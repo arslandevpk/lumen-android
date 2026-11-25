@@ -7,6 +7,14 @@ plugins {
 android {
     namespace = "com.lumen.viz"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "com.lumen.viz"
@@ -14,6 +22,14 @@ android {
         targetSdk = 35       // Android 15
         versionCode = 2
         versionName = "0.2.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_STL=c++_shared"
+            }
+        }
     }
 
     buildFeatures { compose = true }
