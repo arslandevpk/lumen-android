@@ -12,6 +12,9 @@ import android.media.audiofx.Visualizer
 import android.media.projection.MediaProjection
 import android.net.Uri
 import com.lumen.viz.model.AudioSource
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 data class Frame(val bars: FloatArray, val wave: FloatArray)
@@ -23,10 +26,15 @@ class AudioEngine(private val context: Context) {
         const val BARS = 48
         const val WAVE = 256
         private const val RATE = 44100
+        // Same mapping as the web AnalyserNode: minDecibels -92, maxDecibels -18, smoothing 0.8.
+        private const val MIN_DB = -92f
+        private const val MAX_DB = -18f
+        private const val SMOOTHING = 0.8f
     }
 
     private val lock = Any()
     private var latest = FloatArray(N)
+    private val smooth = FloatArray(N / 2)
     @Volatile private var running = false
     @Volatile private var source = AudioSource.DEMO
 
@@ -41,6 +49,7 @@ class AudioEngine(private val context: Context) {
     fun start(src: AudioSource, fileUri: Uri? = null): String? {
         stop()
         source = src
+        smooth.fill(0f)
         return try {
             when (src) {
                 AudioSource.DEMO -> null
@@ -114,7 +123,8 @@ class AudioEngine(private val context: Context) {
         AudioSource.DEMO -> synthFrame(nowMs, sens)
         AudioSource.MIC, AudioSource.INTERNAL -> {
             val s = synchronized(lock) { latest.copyOf() }
-            Frame(barsFrom(Fft.magnitudes(s), sens), waveFrom(s, sens))
+            val mags = smoothed(Fft.magnitudes(s))
+            Frame(barsFrom(toBytes(mags), sens), waveFrom(s))
         }
         AudioSource.FILE -> if (isPlaying()) fileFrame(sens) else synthFrame(nowMs, sens)
     }
@@ -191,31 +201,43 @@ class AudioEngine(private val context: Context) {
         val mags = FloatArray(N / 2) { k ->
             val re = fileFft[2 * k].toFloat()
             val im = fileFft[2 * k + 1].toFloat()
-            sqrt(re * re + im * im) / 128f / (N / 4f)
+            sqrt(re * re + im * im) / 128f / (N / 2f)
         }
-        val step = N / WAVE
-        val wave = FloatArray(WAVE) { ((fileWave[it * step].toInt() and 0xFF) / 255f) }
-        return Frame(barsFrom(mags, sens), wave)
+        val wave = FloatArray(WAVE) { ((fileWave[it * (N / WAVE)].toInt() and 0xFF) / 255f) }
+        return Frame(barsFrom(toBytes(smoothed(mags)), sens), wave)
     }
 
-    /** Log-spaced band averages, sqrt-compressed. Gain is a tuning point; see notes. */
-    private fun barsFrom(mags: FloatArray, sens: Float): FloatArray {
+    /** Linear magnitudes -> smoothed linear magnitudes (web smoothingTimeConstant 0.8). */
+    private fun smoothed(cur: FloatArray): FloatArray {
+        for (i in cur.indices) smooth[i] = SMOOTHING * smooth[i] + (1f - SMOOTHING) * cur[i]
+        return smooth
+    }
+
+    /** Linear magnitudes -> 0..255 bytes using the web's dB range. */
+    private fun toBytes(mags: FloatArray): ByteArray = ByteArray(mags.size) { i ->
+        val db = 20f * log10(max(mags[i], 1e-9f))
+        ((db - MIN_DB) / (MAX_DB - MIN_DB) * 255f).coerceIn(0f, 255f).toInt().toByte()
+    }
+
+    /** Port of web logAverage(), then sensitivity multiplier like the web canvas. */
+    private fun barsFrom(bytes: ByteArray, sens: Float): FloatArray {
         val out = FloatArray(BARS)
-        val n = mags.size
+        val n = bytes.size
         for (i in 0 until BARS) {
             val t0 = i.toFloat() / BARS
             val t1 = (i + 1).toFloat() / BARS
-            val lo = (t0 * t0 * n).toInt().coerceIn(0, n - 1)
-            val hi = (t1 * t1 * n).toInt().coerceIn(lo + 1, n)
-            var sum = 0f
-            for (j in lo until hi) sum += mags[j]
-            out[i] = (sqrt(sum / (hi - lo)) * 400f * sens).coerceIn(0f, 1f)
+            val lo = (t0 * t0 * n).toInt()
+            val hi = max(lo + 1, (t1 * t1 * n).toInt())
+            var sum = 0
+            for (j in lo until min(hi, n)) sum += bytes[j].toInt() and 0xFF
+            out[i] = (sum / (255f * (hi - lo)) * sens).coerceIn(0f, 1f)
         }
         return out
     }
 
-    private fun waveFrom(s: FloatArray, sens: Float): FloatArray {
+    /** Time-domain wave from raw samples (-1..1) mapped to 0..1, like the web downsampleWave. */
+    private fun waveFrom(s: FloatArray): FloatArray {
         val step = N / WAVE
-        return FloatArray(WAVE) { (0.5f + s[it * step] * 0.5f * sens).coerceIn(0f, 1f) }
+        return FloatArray(WAVE) { ((s[it * step] + 1f) / 2f).coerceIn(0f, 1f) }
     }
 }
