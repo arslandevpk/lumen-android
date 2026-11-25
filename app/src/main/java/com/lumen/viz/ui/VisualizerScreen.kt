@@ -156,6 +156,7 @@ fun VisualizerScreen(
     }
 
     val showChrome = pinned ?: (chrome || error != null)
+    val showChromeNow by rememberUpdatedState(showChrome)
 
     Box(
         Modifier
@@ -164,7 +165,7 @@ fun VisualizerScreen(
             .pointerInput(Unit) {
                 detectTapGestures(onTap = {
                     intro = false
-                    pinned = !showChrome
+                    pinned = !showChromeNow
                 })
             }
     ) {

@@ -4,7 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -24,6 +26,8 @@ import kotlin.math.sin
  */
 @Composable
 fun ColorWheel(color: Color, onPick: (Color) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val pickColor by rememberUpdatedState(onPick)
+    val closeWheel by rememberUpdatedState(onClose)
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(color.toArgb(), hsv)
     val hueColors = remember {
@@ -33,14 +37,14 @@ fun ColorWheel(color: Color, onPick: (Color) -> Unit, onClose: () -> Unit, modif
         modifier
             .pointerInput(Unit) {
                 detectDragGestures(
-                    onDragStart = { onPick(pickAt(it, size.width.toFloat(), size.height.toFloat())) },
+                    onDragStart = { pickColor(pickAt(it, size.width.toFloat(), size.height.toFloat())) },
                     onDrag = { change, _ ->
-                        onPick(pickAt(change.position, size.width.toFloat(), size.height.toFloat()))
+                        pickColor(pickAt(change.position, size.width.toFloat(), size.height.toFloat()))
                     },
                 )
             }
             .pointerInput(Unit) {
-                detectTapGestures(onTap = { onClose() })
+                detectTapGestures(onTap = { closeWheel() })
             }
     ) {
         val c = Offset(size.width / 2f, size.height / 2f)
