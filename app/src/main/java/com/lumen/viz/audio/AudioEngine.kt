@@ -50,7 +50,7 @@ class AudioEngine(private val context: Context) {
     @Volatile private var idle = false
 
     private var record: AudioRecord? = null
-    private var thread: Thread? = null
+    @Volatile private var thread: Thread? = null
     private var player: MediaPlayer? = null
     private var viz: Visualizer? = null
     private val fileFft = ByteArray(MAX_FFT)
@@ -207,13 +207,15 @@ class AudioEngine(private val context: Context) {
         val ch = rec.format.channelCount.coerceAtLeast(1)
         val internal = source == AudioSource.INTERNAL
         rec.startRecording()
+        check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord did not start" }
         thread = Thread {
             val buf = ShortArray(MAX_FFT * 2)
             var lastSound = System.currentTimeMillis()
             var warned = false
-            while (running) {
+            while (running && thread === Thread.currentThread()) {
                 val n = fftSize
                 val r = rec.read(buf, 0, n * ch)
+                if (!running || thread !== Thread.currentThread()) break
                 if (r < 0) {
                     Log.e(TAG, "AudioRecord.read failed: $r")
                     onStatus?.invoke("Capture stopped (error $r). Try Internal again.")
@@ -224,7 +226,9 @@ class AudioEngine(private val context: Context) {
                 var peak = 0
                 synchronized(lock) {
                     for (i in 0 until min(frames, n)) {
-                        val v = buf[i * ch].toInt()   // left channel of the stereo frame
+                        val left = buf[i * ch].toInt()
+                        val right = if (ch > 1) buf[i * ch + 1].toInt() else left
+                        val v = if (abs(left) >= abs(right)) left else right
                         latest[i] = v / 32768f
                         if (abs(v) > peak) peak = abs(v)
                     }
@@ -238,7 +242,8 @@ class AudioEngine(private val context: Context) {
                     onStatus?.invoke("No internal audio captured. Play music in an app that allows capture.")
                 }
             }
-        }.apply { isDaemon = true; start() }
+        }.apply { isDaemon = true }
+        thread?.start()
     }
 
     private fun startFile(uri: Uri) {

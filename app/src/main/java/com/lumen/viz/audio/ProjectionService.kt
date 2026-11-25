@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
 
 /**
  * Foreground service required by Android 14+ before MediaProjection can be used.
@@ -24,6 +25,7 @@ class ProjectionService : Service() {
         var projection: MediaProjection? = null
             private set
         var onProjection: (() -> Unit)? = null
+        var onCaptureEnded: ((String?) -> Unit)? = null
 
         fun start(context: Context, resultCode: Int, data: Intent) {
             val i = Intent(context, ProjectionService::class.java)
@@ -44,23 +46,41 @@ class ProjectionService : Service() {
             .setContentTitle("Lumen is capturing audio")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .build()
-        // Must be called before getMediaProjection on Android 14+.
-        startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-
-        val code = intent?.getIntExtra("code", 0) ?: return START_NOT_STICKY
-        val data = readData(intent) ?: return START_NOT_STICKY
-
-        val mpm = getSystemService(MediaProjectionManager::class.java)
-        val p = mpm.getMediaProjection(code, data)
-        p.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() {
-                projection = null
-                stopSelf()
-            }
-        }, Handler(Looper.getMainLooper()))
-        projection = p
-        onProjection?.invoke()
+        try {
+            // Promote the service before obtaining the projection token.
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            val request = requireNotNull(intent)
+            val data = requireNotNull(readData(request))
+            val mpm = getSystemService(MediaProjectionManager::class.java)
+            val p = checkNotNull(mpm.getMediaProjection(request.getIntExtra("code", 0), data))
+            val oldProjection = projection
+            projection = p
+            oldProjection?.stop()
+            p.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    if (projection !== p) return
+                    projection = null
+                    onCaptureEnded?.invoke("Internal audio capture ended. Tap Internal audio to restart.")
+                    stopSelf()
+                }
+            }, Handler(Looper.getMainLooper()))
+        } catch (e: RuntimeException) {
+            Log.e("ProjectionService", "Could not start playback capture", e)
+            onCaptureEnded?.invoke("Could not start internal audio capture. Try Internal audio again.")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val ready = onProjection
+        onProjection = null
+        if (ready != null) ready() else stopSelf()
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        val active = projection
+        projection = null
+        active?.stop()
+        super.onDestroy()
     }
 
     @Suppress("DEPRECATION")

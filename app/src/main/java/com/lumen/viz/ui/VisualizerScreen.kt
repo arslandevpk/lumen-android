@@ -285,29 +285,18 @@ fun VisualizerScreen(
                     }
                 }
 
-                if (themeId == "custom") {
+                if (themeId == "custom" && wheelOpen) {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (wheelOpen) {
-                            ColorWheel(
-                                color = Color(bandInt(band)),
-                                onPick = { c ->
-                                    val v = c.toArgb()
-                                    when (band) { 0 -> lowC = v; 1 -> midC = v; else -> highC = v }
-                                },
-                                onClose = { wheelOpen = false },
-                                modifier = Modifier.size(132.dp),
-                            )
-                        } else {
-                            Box(
-                                Modifier.size(56.dp).clip(CircleShape)
-                                    .background(Color(bandInt(band)))
-                                    .border(2.dp, FG, CircleShape)
-                                    .clickable(role = Role.Button, onClickLabel = "Open colour wheel") {
-                                        wheelOpen = true
-                                    }
-                            )
-                        }
+                        ColorWheel(
+                            color = Color(bandInt(band)),
+                            onPick = { c ->
+                                val v = c.toArgb()
+                                when (band) { 0 -> lowC = v; 1 -> midC = v; else -> highC = v }
+                            },
+                            onClose = { wheelOpen = false },
+                            modifier = Modifier.size(132.dp),
+                        )
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("Lows", "Mids", "Highs").forEachIndexed { i, label ->
                                 Row(
@@ -338,7 +327,10 @@ fun VisualizerScreen(
                                 Modifier.size(28.dp).clip(CircleShape).background(t.stops[1])
                                     .border(if (themeId == t.id) 2.dp else 1.dp,
                                         if (themeId == t.id) FG else Color(0x33FFFFFF), CircleShape)
-                                    .clickable(role = Role.Button, onClickLabel = t.name) { themeId = t.id }
+                                    .clickable(role = Role.Button, onClickLabel = t.name) {
+                                        themeId = t.id
+                                        wheelOpen = false
+                                    }
                             )
                         }
                         Box(
@@ -346,7 +338,13 @@ fun VisualizerScreen(
                                 .background(Brush.linearGradient(listOf(Color(lowC), Color(midC), Color(highC))))
                                 .border(if (themeId == "custom") 2.dp else 1.dp,
                                     if (themeId == "custom") FG else Color(0x33FFFFFF), CircleShape)
-                                .clickable(role = Role.Button, onClickLabel = "Mix") { themeId = "custom" }
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = if (wheelOpen) "Close colour wheel" else "Open colour wheel",
+                                ) {
+                                    wheelOpen = themeId != "custom" || !wheelOpen
+                                    themeId = "custom"
+                                }
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {

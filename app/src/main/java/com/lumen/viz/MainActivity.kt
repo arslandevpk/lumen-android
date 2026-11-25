@@ -3,8 +3,10 @@ package com.lumen.viz
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
@@ -56,6 +58,7 @@ class MainActivity : ComponentActivity() {
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {}
+            stopInternalCapture()
             fileUri = uri
             fileName = displayName(uri)
             selected = AudioSource.FILE
@@ -72,8 +75,14 @@ class MainActivity : ComponentActivity() {
                 selected = AudioSource.INTERNAL
                 fileName = null
                 error = engine.start(AudioSource.INTERNAL)
+                if (error != null) resetInternalCapture(error)
             }
-            ProjectionService.start(this, res.resultCode, data)
+            ProjectionService.onCaptureEnded = ::resetInternalCapture
+            try {
+                ProjectionService.start(this, res.resultCode, data)
+            } catch (_: RuntimeException) {
+                resetInternalCapture("Could not start internal audio capture. Try Internal audio again.")
+            }
         } else {
             error = "Screen capture permission was denied."
             selected = AudioSource.DEMO
@@ -89,6 +98,7 @@ class MainActivity : ComponentActivity() {
         savedInstanceState?.let {
             selected = runCatching { AudioSource.valueOf(it.getString("sel") ?: "") }
                 .getOrDefault(AudioSource.DEMO)
+            if (selected == AudioSource.INTERNAL) selected = AudioSource.DEMO
             fileName = it.getString("fname")
             fileUri = it.getString("uri")?.let { s -> Uri.parse(s) }
             fullscreen = it.getBoolean("fs")
@@ -146,7 +156,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         engine.stop()
+        stopInternalCapture()
         super.onDestroy()
+    }
+
+    private fun stopInternalCapture() {
+        ProjectionService.onProjection = null
+        ProjectionService.onCaptureEnded = null
+        stopService(Intent(this, ProjectionService::class.java))
+    }
+
+    private fun resetInternalCapture(message: String?) {
+        engine.goIdle()
+        stopInternalCapture()
+        selected = AudioSource.DEMO
+        fileName = null
+        error = message
     }
 
     /** Request 1264x2780 at 90 Hz, the closest mode the panel offers. */
@@ -168,6 +193,7 @@ class MainActivity : ComponentActivity() {
     private fun choose(src: AudioSource) {
         if (src == selected && src != AudioSource.DEMO) {
             engine.goIdle()
+            if (src == AudioSource.INTERNAL) stopInternalCapture()
             selected = AudioSource.DEMO
             fileName = null
             error = null
@@ -183,9 +209,15 @@ class MainActivity : ComponentActivity() {
             AudioSource.FILE -> filePicker.launch(arrayOf("audio/*"))
             AudioSource.INTERNAL -> {
                 val mpm = getSystemService(MediaProjectionManager::class.java)
-                projectionLauncher.launch(mpm.createScreenCaptureIntent())
+                val consent = if (Build.VERSION.SDK_INT >= 34) {
+                    mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                } else {
+                    mpm.createScreenCaptureIntent()
+                }
+                projectionLauncher.launch(consent)
             }
             else -> {
+                stopInternalCapture()
                 selected = src
                 fileName = null
                 error = engine.start(src)
