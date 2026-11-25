@@ -26,7 +26,7 @@ class AudioEngine(private val context: Context) {
     }
 
     private val lock = Any()
-    private var latest = FloatArray(N)          // latest PCM frame in -1..1 (mic / internal)
+    private var latest = FloatArray(N)
     @Volatile private var running = false
     @Volatile private var source = AudioSource.DEMO
 
@@ -59,7 +59,7 @@ class AudioEngine(private val context: Context) {
             }
         } catch (e: Exception) {
             stop()
-            "Failed to start: ${e.message}"
+            "Could not start: ${e.message}"
         }
     }
 
@@ -69,7 +69,7 @@ class AudioEngine(private val context: Context) {
         record?.release()
         record = null
         thread = null
-        viz?.setEnabled(false)
+        try { viz?.setEnabled(false) } catch (_: Exception) {}
         viz?.release()
         viz = null
         player?.let {
@@ -80,17 +80,49 @@ class AudioEngine(private val context: Context) {
         synchronized(lock) { latest.fill(0f) }
     }
 
-    /** Called once per display frame. */
+    // ---- file playback controls (used by the transport bar) -----------------
+
+    fun isPlaying(): Boolean = try { player?.isPlaying == true } catch (_: Exception) { false }
+
+    fun togglePlay() {
+        val p = player ?: return
+        try {
+            if (p.isPlaying) {
+                p.pause()
+            } else {
+                if (p.duration > 0 && p.currentPosition >= p.duration - 50) p.seekTo(0)
+                p.start()
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun seekRatio(r: Float) {
+        val p = player ?: return
+        try { p.seekTo((r.coerceIn(0f, 1f) * p.duration).toInt()) } catch (_: Exception) {}
+    }
+
+    /** Returns (positionMs, durationMs). */
+    fun position(): Pair<Int, Int> {
+        val p = player ?: return 0 to 0
+        return try { p.currentPosition to p.duration.coerceAtLeast(0) } catch (_: Exception) { 0 to 0 }
+    }
+
+    // ---- per-frame output ---------------------------------------------------
+
+    /** Called once per display frame. Falls back to the synth like the web version. */
     fun frame(nowMs: Long, sens: Float): Frame = when (source) {
-        AudioSource.DEMO -> Frame(Synth.spectrum(nowMs, BARS, sens), Synth.wave(nowMs, WAVE, sens))
+        AudioSource.DEMO -> synthFrame(nowMs, sens)
         AudioSource.MIC, AudioSource.INTERNAL -> {
             val s = synchronized(lock) { latest.copyOf() }
             Frame(barsFrom(Fft.magnitudes(s), sens), waveFrom(s, sens))
         }
-        AudioSource.FILE -> fileFrame(sens)
+        AudioSource.FILE -> if (isPlaying()) fileFrame(sens) else synthFrame(nowMs, sens)
     }
 
-    // ---- sources -----------------------------------------------------------
+    private fun synthFrame(nowMs: Long, sens: Float) =
+        Frame(Synth.spectrum(nowMs, BARS, sens), Synth.wave(nowMs, WAVE, sens))
+
+    // ---- sources ------------------------------------------------------------
 
     @SuppressLint("MissingPermission")
     private fun buildMic(): AudioRecord {
@@ -141,7 +173,6 @@ class AudioEngine(private val context: Context) {
         val mp = MediaPlayer().apply {
             setDataSource(context, uri)
             prepare()
-            isLooping = true
             start()
         }
         player = mp
@@ -151,10 +182,10 @@ class AudioEngine(private val context: Context) {
         }
     }
 
-    // ---- frame helpers -----------------------------------------------------
+    // ---- frame helpers ------------------------------------------------------
 
     private fun fileFrame(sens: Float): Frame {
-        val v = viz ?: return Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
+        val v = viz ?: return synthFrame(System.currentTimeMillis(), sens)
         v.getFft(fileFft)
         v.getWaveForm(fileWave)
         val mags = FloatArray(N / 2) { k ->
@@ -167,7 +198,7 @@ class AudioEngine(private val context: Context) {
         return Frame(barsFrom(mags, sens), wave)
     }
 
-    /** Log-spaced band averages, compressed with sqrt to match the web visualizer's feel. */
+    /** Log-spaced band averages, sqrt-compressed. Gain is a tuning point; see notes. */
     private fun barsFrom(mags: FloatArray, sens: Float): FloatArray {
         val out = FloatArray(BARS)
         val n = mags.size
