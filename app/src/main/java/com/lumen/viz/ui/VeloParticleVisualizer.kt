@@ -130,8 +130,8 @@ private class VeloParticleView(
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
                 scene.draw(input.bands, input.intensity, timeSec, 1f)
                 if (postProcessor.isReady) {
-                    postProcessor.present(0.65f + 0.85f * input.intensity, 1f + 0.22f * input.intensity,
-                        0f, 1f, 1f, 1f, 1f)
+                    postProcessor.present(1.30f + 1.05f * input.intensity, 1.04f + 0.14f * input.intensity,
+                        0f, 1.10f, 1f, 1f, 1f)
                 }
                 if (!reportedFrame) {
                     val error = GLES20.glGetError()

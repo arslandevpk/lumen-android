@@ -91,10 +91,11 @@ class StarscapeScene : GlScene {
                 float twinkle = 0.7 + 0.3 * sin(u_time * 6.0 + v_seed);
                 twinkle = mix(1.0, twinkle, u_bands.z);        // highs drive twinkle
 
-                // Subtle colour variety from cool white to warm white.
-                vec3 tint = mix(vec3(0.6, 0.75, 1.0), vec3(1.0, 0.95, 0.85), fract(v_seed));
-                vec3 col = tint * v_bright * glow * twinkle;
-                col *= 1.0 + u_bands.x * 2.0;                  // HDR on the beat
+                vec3 tint = mix(vec3(0.16, 0.51, 1.32), vec3(1.16, 0.24, 1.08), fract(v_seed));
+                float core = 1.0 - smoothstep(0.02, 0.21, d);
+                float edge = 1.0 - smoothstep(0.72, 1.0, d);
+                vec3 col = (tint * glow * edge + vec3(1.28) * core) * v_bright * twinkle;
+                col *= 1.42 + u_bands.x * 1.68;                // HDR on the beat
 
                 // Beat flash: ~35% of stars burst bright + vivid colour (per-beat
                 // hue), fading with u_flash. HDR (>1) so the bloom makes them pop.

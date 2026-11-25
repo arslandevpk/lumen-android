@@ -119,7 +119,8 @@ fun VisualizerScreen(
     var showFft by remember { mutableStateOf(false) }
     var wheelOpen by rememberSaveable { mutableStateOf(false) }
 
-    var intro by remember { mutableStateOf(true) }
+    var intro by rememberSaveable { mutableStateOf(true) }
+    var introElapsedMs by remember { mutableStateOf(0L) }
     var activity by remember { mutableStateOf(0) }
     var chrome by remember { mutableStateOf(true) }
     var pinned by remember { mutableStateOf<Boolean?>(null) }
@@ -152,9 +153,15 @@ fun VisualizerScreen(
             fullscreenToolbar = false
         }
     }
-    LaunchedEffect(Unit) {
-        delay(5200)
-        intro = false
+    LaunchedEffect(intro) {
+        if (intro) {
+            val start = withFrameMillis { it }
+            while (introElapsedMs < LUMEN_INTRO_MS) {
+                withFrameMillis { introElapsedMs = it - start }
+            }
+            intro = false
+            activity++
+        }
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -201,7 +208,7 @@ fun VisualizerScreen(
         }
 
         AnimatedVisibility(
-            visible = showChrome || intro,
+            visible = showChrome && !intro,
             modifier = Modifier.align(Alignment.TopStart),
             enter = fadeIn(), exit = fadeOut(),
         ) {
@@ -221,26 +228,7 @@ fun VisualizerScreen(
         }
 
         AnimatedVisibility(
-            visible = intro,
-            modifier = Modifier.fillMaxSize(),
-            enter = fadeIn(), exit = fadeOut(),
-        ) {
-            Column(
-                Modifier.fillMaxSize().padding(horizontal = 24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("Lumen", color = FG, fontFamily = DISPLAY, fontWeight = FontWeight.Medium,
-                    fontSize = 52.sp, letterSpacing = (-1.5).sp)
-                Spacer(Modifier.height(12.dp))
-                Text("Sound, made visible.", color = MUTED, fontFamily = BODY, fontSize = 16.sp)
-                Spacer(Modifier.height(32.dp))
-                Text("Use a microphone or pick a track.", color = SUBTLE, fontFamily = BODY, fontSize = 14.sp)
-            }
-        }
-
-        AnimatedVisibility(
-            visible = showChrome,
+            visible = showChrome && !intro,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(), exit = fadeOut(),
         ) {
@@ -396,6 +384,14 @@ fun VisualizerScreen(
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = intro,
+            modifier = Modifier.fillMaxSize(),
+            exit = fadeOut(),
+        ) {
+            LumenIntro(introElapsedMs, Modifier.fillMaxSize())
         }
 
         if (showFft) {
