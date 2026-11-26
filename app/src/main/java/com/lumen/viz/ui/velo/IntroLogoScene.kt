@@ -202,7 +202,7 @@ class IntroLogoScene {
         private const val MAX_PARTICLES = 7000
         private const val FLOATS_PER_PARTICLE = 4
         private const val MARK_PX = 200f               // nominal raster size of the L
-        private const val MARK_NDC_HEIGHT = 0.8f       // L spans ~40% of the vertical NDC
+        private const val MARK_NDC_HEIGHT = 0.92f      // Slightly larger mark, same aspect ratio
 
         private val VERTEX_SHADER = """#version 300 es
             layout(location = 0) in vec2 aTarget;   // glyph position (aspect-preserving NDC)
@@ -286,12 +286,12 @@ class IntroLogoScene {
                 int i = int(t);
                 float f = fract(t);
                 vec3 cols[6];
-                cols[0] = vec3(1.0, 0.302, 0.616);  // Pink #FFFF4D9D
-                cols[1] = vec3(0.694, 0.302, 1.0);  // Purple #FFB14DFF
-                cols[2] = vec3(0.302, 0.490, 1.0);  // Blue #FF4D7DFF
-                cols[3] = vec3(0.169, 0.851, 0.851);// Cyan #FF2BD9D9
-                cols[4] = vec3(0.302, 1.0, 0.533);  // Green #FF4DFF88
-                cols[5] = vec3(1.0, 0.886, 0.302);  // Yellow #FFFFE24D
+                cols[0] = vec3(0.12, 0.29, 0.80);
+                cols[1] = vec3(0.20, 0.48, 1.0);
+                cols[2] = vec3(0.28, 0.74, 1.0);
+                cols[3] = vec3(0.57, 0.88, 1.0);
+                cols[4] = vec3(0.83, 0.95, 1.0);
+                cols[5] = vec3(0.97, 0.99, 1.0);
                 return mix(cols[i], cols[i+1], f);
             }
 
