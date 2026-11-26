@@ -42,7 +42,7 @@ fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Mod
             VizMode.DOTS -> drawDots(frame.bars, theme)
             VizMode.RIBBON -> drawStereoRibbon(frame, theme)
             VizMode.PRISM -> drawPrism(frame, theme)
-            VizMode.CONSTELLATION, VizMode.STARFIELD, VizMode.REFLECTIONS,
+            VizMode.STARFIELD, VizMode.REFLECTIONS,
             VizMode.SLIPSTREAM, VizMode.ODYSSEY -> Unit
         }
     }

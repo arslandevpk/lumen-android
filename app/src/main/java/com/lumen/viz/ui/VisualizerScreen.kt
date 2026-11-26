@@ -219,7 +219,7 @@ fun VisualizerScreen(
         when {
             intro -> LumenIntro(introElapsedMs, Modifier.fillMaxSize())
             mode == VizMode.REFLECTIONS -> MilkdropVisualizer(frame.milkdropAudio, visualizerModifier)
-            mode == VizMode.CONSTELLATION || mode == VizMode.STARFIELD ||
+            mode == VizMode.STARFIELD ||
                 mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY ->
                 VeloParticleVisualizer(mode, frame, frameTimeMs, visualizerModifier)
             else -> VisualizerCanvas(frame, mode, theme, visualizerModifier)
@@ -489,7 +489,6 @@ private fun modeIcon(m: VizMode): ImageVector = when (m) {
     VizMode.DOTS -> Icons.Filled.GridOn
     VizMode.RIBBON -> Icons.Filled.Waves
     VizMode.PRISM -> Icons.Filled.Sensors
-    VizMode.CONSTELLATION -> Icons.Filled.GridOn
     VizMode.STARFIELD -> Icons.Filled.Sensors
     VizMode.REFLECTIONS -> Icons.Filled.GraphicEq
     VizMode.SLIPSTREAM -> Icons.Filled.Waves

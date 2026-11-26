@@ -48,8 +48,8 @@ try:
         adb("shell", "input", "tap", "540", "600")
         nodes = layout()
     mode_names = ("Bars", "Orbit", "Pulse", "Wave", "Mirror", "Dots", "Stereo Ribbon",
-                  "Prism", "Constellation", "Starfield", "Reflections")
-    for target in ("Constellation", "Starfield", "Reflections"):
+                  "Prism", "Starfield", "Reflections")
+    for target in ("Starfield", "Reflections"):
         for _ in range(8):
             if target in nodes:
                 click(nodes[target])
@@ -74,6 +74,6 @@ finally:
     print(filtered.decode(errors="replace"), flush=True)
     (out / "screen.png").write_bytes(adb("exec-out", "screencap", "-p"))
 
-for target in ("Constellation", "Starfield", "Reflections"):
+for target in ("Starfield", "Reflections"):
     if f"{target} rendered its first frame".encode() not in filtered:
         raise RuntimeError(f"{target} did not render a frame; see milkdrop.log and screenshots")

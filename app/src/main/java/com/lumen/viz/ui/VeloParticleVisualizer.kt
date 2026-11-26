@@ -24,7 +24,6 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.lumen.viz.audio.Frame
 import com.lumen.viz.model.VizMode
-import com.lumen.viz.ui.velo.AudioWebScene
 import com.lumen.viz.ui.velo.BeatPulse
 import com.lumen.viz.ui.velo.IntroLogoScene
 import com.lumen.viz.ui.velo.OdysseyScene
@@ -175,7 +174,6 @@ private class VeloParticleView(
                 } else {
                     if (mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY) BeatPulse.reset()
                     scene = when (mode) {
-                        VizMode.CONSTELLATION -> AudioWebScene()
                         VizMode.STARFIELD -> StarscapeScene()
                         VizMode.SLIPSTREAM -> SlipstreamScene()
                         VizMode.ODYSSEY -> OdysseyScene()
@@ -227,8 +225,7 @@ private class VeloParticleView(
                         val bloomIntensity = if (useVeloProfile) {
                             1f + punch * 2.2f
                         } else {
-                            val bloom = if (mode == VizMode.CONSTELLATION) 2.05f else 1.30f
-                            bloom + 1.05f * input.intensity
+                            1.30f + 1.05f * input.intensity
                         }
                         postProcessor.present(
                             bloomIntensity,
