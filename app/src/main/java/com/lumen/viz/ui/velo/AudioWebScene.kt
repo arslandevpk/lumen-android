@@ -8,7 +8,8 @@ import android.opengl.GLES20
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import kotlin.math.sqrt
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.random.Random
 
 /**
@@ -24,7 +25,7 @@ class AudioWebScene : GlScene {
     companion object {
         private const val POINTS_COUNT = 80
         private const val MAX_DIST = 0.35f
-        private const val POINT_SIZE = 6.0f
+        private const val POINT_SIZE = 16f
 
         private const val VERTEX_SHADER = """#version 300 es
             layout(location = 0) in vec2 aPos;
@@ -48,9 +49,9 @@ class AudioWebScene : GlScene {
                 }
                 vec2 p = gl_PointCoord * 2.0 - 1.0;
                 float radius = length(p);
-                float halo = 1.0 - smoothstep(0.14, 1.0, radius);
-                float core = 1.0 - smoothstep(0.15, 0.39, radius);
-                fragColor = vec4((u_color * halo * 1.12 + vec3(2.05) * core) * u_dim, 1.0);
+                float halo = exp(-radius * radius * 4.0) * (1.0 - smoothstep(0.66, 1.0, radius));
+                float core = 1.0 - smoothstep(0.10, 0.30, radius);
+                fragColor = vec4((u_color * halo + vec3(2.65) * core) * u_dim, 1.0);
             }
         """
     }
@@ -82,6 +83,9 @@ class AudioWebScene : GlScene {
     private var uDim = 0
 
     private var aspect = 1f
+    private var pointScale = 1f
+    private val renderX = FloatArray(POINTS_COUNT)
+    private val renderY = FloatArray(POINTS_COUNT)
     private var lastTime = -1f
     private var vertexBuffer = 0
 
@@ -99,6 +103,7 @@ class AudioWebScene : GlScene {
 
     override fun onResize(width: Int, height: Int, aspect: Float) {
         this.aspect = aspect
+        pointScale = (width / 1080f).coerceIn(0.65f, 2.2f)
     }
 
     override fun draw(bands: FloatArray, intensity: Float, timeSec: Float, dim: Float) {
@@ -109,10 +114,15 @@ class AudioWebScene : GlScene {
         val mid = bands[1]
         val high = bands[2]
 
-        // Update points
+        // Displace the same vertices used by the nodes and links on every audio frame.
+        val expansion = 1f + low * 0.21f
+        val displacement = intensity * 0.16f
+        val xScale = 1f / maxOf(aspect, 1f)
+        val speedMult = 1f + low * 4.5f
+        val linkRadius = MAX_DIST * (0.72f + 0.52f * mid)
         pointBuffer.clear()
-        for (p in points) {
-            val speedMult = 1.0f + low * 2.0f
+        for (i in points.indices) {
+            val p = points[i]
             p.x += p.vx * dt * speedMult
             p.y += p.vy * dt * speedMult
 
@@ -123,7 +133,10 @@ class AudioWebScene : GlScene {
             p.x = p.x.coerceIn(-1f, 1f)
             p.y = p.y.coerceIn(-1f, 1f)
 
-            pointBuffer.put(p.x / aspect).put(p.y)
+            val phase = p.x * 8f + p.y * 5f
+            renderX[i] = p.x * expansion + sin(phase) * displacement
+            renderY[i] = p.y * expansion + cos(phase) * displacement
+            pointBuffer.put(renderX[i] * xScale).put(renderY[i])
         }
         pointBuffer.position(0)
 
@@ -132,12 +145,12 @@ class AudioWebScene : GlScene {
         var lineCount = 0
         for (i in 0 until POINTS_COUNT) {
             for (j in i + 1 until POINTS_COUNT) {
-                val dx = points[i].x - points[j].x
-                val dy = points[i].y - points[j].y
+                val dx = (renderX[i] - renderX[j]) * xScale * aspect
+                val dy = renderY[i] - renderY[j]
                 val distSq = dx * dx + dy * dy
-                if (distSq < MAX_DIST * MAX_DIST) {
-                    lineBuffer.put(points[i].x / aspect).put(points[i].y)
-                    lineBuffer.put(points[j].x / aspect).put(points[j].y)
+                if (distSq < linkRadius * linkRadius) {
+                    lineBuffer.put(renderX[i] * xScale).put(renderY[i])
+                    lineBuffer.put(renderX[j] * xScale).put(renderY[j])
                     lineCount++
                 }
             }
@@ -151,7 +164,7 @@ class AudioWebScene : GlScene {
 
         // Draw lines
         GLES20.glUniform1i(uIsPoint, 0)
-        GLES20.glUniform3f(uColor, 0.46f + mid * 0.36f, 0.065f + mid * 0.11f, 0.72f + mid * 0.27f)
+        GLES20.glUniform3f(uColor, 0.29f + mid * 0.50f, 0.54f + mid * 0.43f, 0.98f + mid * 0.58f)
         GLES20.glEnableVertexAttribArray(aPos)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vertexBuffer)
         GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, (lineCount * 2) * 8, lineBuffer, GLES20.GL_STREAM_DRAW)
@@ -160,8 +173,8 @@ class AudioWebScene : GlScene {
 
         // Draw points
         GLES20.glUniform1i(uIsPoint, 1)
-        GLES20.glUniform3f(uColor, 1.15f + high * 0.48f, 0.085f + high * 0.10f, 1.68f)
-        GLES20.glUniform1f(uPointSize, POINT_SIZE + high * 10.0f)
+        GLES20.glUniform3f(uColor, 0.42f + high * 0.60f, 0.92f + high * 0.32f, 1.80f)
+        GLES20.glUniform1f(uPointSize, (POINT_SIZE + intensity * 9f + high * 12f) * pointScale)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vertexBuffer)
         GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, (POINTS_COUNT) * 8, pointBuffer, GLES20.GL_STREAM_DRAW)
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, 0)
