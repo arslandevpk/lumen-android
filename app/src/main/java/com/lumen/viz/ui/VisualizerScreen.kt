@@ -172,7 +172,13 @@ fun VisualizerScreen(
         while (true) {
             withFrameMillis { frameMs ->
                 frameTimeMs = frameMs
-                frame = engine.frame(frameMs, sensNow, modeNow == VizMode.REFLECTIONS)
+                frame = engine.frame(
+                    frameMs,
+                    sensNow,
+                    modeNow == VizMode.REFLECTIONS ||
+                        modeNow == VizMode.SLIPSTREAM ||
+                        modeNow == VizMode.ODYSSEY,
+                )
                 playing = engine.isPlaying()
                 val (p, d) = engine.position()
                 time = p to d
@@ -208,7 +214,8 @@ fun VisualizerScreen(
         when {
             intro -> LumenIntro(introElapsedMs, Modifier.fillMaxSize())
             mode == VizMode.REFLECTIONS -> MilkdropVisualizer(frame.milkdropAudio, visualizerModifier)
-            mode == VizMode.CONSTELLATION || mode == VizMode.STARFIELD ->
+            mode == VizMode.CONSTELLATION || mode == VizMode.STARFIELD ||
+                mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY ->
                 VeloParticleVisualizer(mode, frame, frameTimeMs, visualizerModifier)
             else -> VisualizerCanvas(frame, mode, theme, visualizerModifier)
         }
@@ -480,6 +487,8 @@ private fun modeIcon(m: VizMode): ImageVector = when (m) {
     VizMode.CONSTELLATION -> Icons.Filled.GridOn
     VizMode.STARFIELD -> Icons.Filled.Sensors
     VizMode.REFLECTIONS -> Icons.Filled.GraphicEq
+    VizMode.SLIPSTREAM -> Icons.Filled.Waves
+    VizMode.ODYSSEY -> Icons.Filled.Sensors
 }
 
 private fun fmt(ms: Int): String {

@@ -1,4 +1,4 @@
-Lumen includes the Audio Web, Starscape, and startup particle renderers and bloom processing from Velo Visualiser, by Rory Gallagher and contributors.
+Lumen includes the Audio Web, Starscape, Slipstream, Odyssey, and startup particle renderers and bloom processing from Velo Visualiser, by Rory Gallagher and contributors.
 Upstream source: https://github.com/rorygallagher2024/velo-visualiser/tree/1e7b5de5bc4c6f358680b999d74965d656150263
 License: GNU General Public License, version 3 (see velo-gpl-3.0.txt).
 Modified for Lumen on 2026-11-26 to use Lumen's audio bands, frame clock and intensity.

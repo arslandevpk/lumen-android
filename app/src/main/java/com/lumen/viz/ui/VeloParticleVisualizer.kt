@@ -25,10 +25,13 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.lumen.viz.audio.Frame
 import com.lumen.viz.model.VizMode
 import com.lumen.viz.ui.velo.AudioWebScene
+import com.lumen.viz.ui.velo.BeatPulse
 import com.lumen.viz.ui.velo.IntroLogoScene
+import com.lumen.viz.ui.velo.OdysseyScene
 import kotlin.math.exp
 import kotlin.math.sin
 import com.lumen.viz.ui.velo.PostProcessor
+import com.lumen.viz.ui.velo.SlipstreamScene
 import com.lumen.viz.ui.velo.StarscapeScene
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
@@ -55,6 +58,7 @@ internal fun VeloParticleSurface(mode: VizMode?, frame: Frame?, frameTimeMs: Lon
 }
 
 private val EMPTY_BANDS = FloatArray(0)
+private val EMPTY_PCM = FloatArray(256)
 private const val INTRO_FPS = 90f
 private const val INTRO_FRAME_NS = 1_000_000_000L / 90
 
@@ -63,9 +67,14 @@ private class VeloParticleView(
     private val mode: VizMode?,
     private val onFailure: () -> Unit,
 ) : GLSurfaceView(context), DefaultLifecycleObserver {
-    private data class Input(val bands: FloatArray, val intensity: Float, val timeMs: Long)
+    private data class Input(
+        val bands: FloatArray,
+        val intensity: Float,
+        val pcm: FloatArray,
+        val timeMs: Long,
+    )
 
-    private val latest = AtomicReference(Input(FloatArray(3), 0f, 0L))
+    private val latest = AtomicReference(Input(FloatArray(3), 0f, EMPTY_PCM, 0L))
     private var owner: LifecycleOwner? = null
     private var nextIntroFrameNs = 0L
 
@@ -98,7 +107,24 @@ private class VeloParticleView(
             val group = i * bands.size / bars.size
             bands[group] = maxOf(bands[group], bars[i])
         }
-        latest.set(Input(bands, frame?.intensity ?: 0f, timeMs))
+        val pcm = if (mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY) {
+            val audio = frame?.milkdropAudio
+            when {
+                audio != null && audio.left.isNotEmpty() -> {
+                    val right = audio.right?.takeIf { it.isNotEmpty() }
+                    if (right == null) audio.left
+                    else FloatArray(minOf(audio.left.size, right.size)) { i ->
+                        (audio.left[i] + right[i]) * 0.5f
+                    }
+                }
+                frame != null && frame.intensity > 0f && frame.wave.isNotEmpty() ->
+                    FloatArray(frame.wave.size) { (frame.wave[it] - 0.5f) * 2f }
+                else -> EMPTY_PCM
+            }
+        } else {
+            EMPTY_PCM
+        }
+        latest.set(Input(bands, frame?.intensity ?: 0f, pcm, timeMs))
         requestRender()
     }
 
@@ -138,7 +164,14 @@ private class VeloParticleView(
                 if (introScene != null) {
                     introScene.onCreated()
                 } else {
-                    scene = if (mode == VizMode.CONSTELLATION) AudioWebScene() else StarscapeScene()
+                    if (mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY) BeatPulse.reset()
+                    scene = when (mode) {
+                        VizMode.CONSTELLATION -> AudioWebScene()
+                        VizMode.STARFIELD -> StarscapeScene()
+                        VizMode.SLIPSTREAM -> SlipstreamScene()
+                        VizMode.ODYSSEY -> OdysseyScene()
+                        else -> error("Unsupported Velo scene mode: $mode")
+                    }
                     scene.onCreated()
                 }
                 postProcessor.onCreated()
@@ -175,10 +208,15 @@ private class VeloParticleView(
                     drawIntro(introScene, input.timeMs / 1000f)
                     if (postProcessor.isReady) postProcessor.present(1.5f, 1f, 0f, 1f, 1f, 1f, 1f)
                 } else {
-                    scene.draw(input.bands, input.intensity, timeSec, 1f)
+                    if (mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY) {
+                        BeatPulse.update(input.pcm, timeSec)
+                    }
+                    scene.draw(input.pcm, input.bands, input.intensity, timeSec, 1f)
                     if (postProcessor.isReady) {
-                        val constellation = mode == VizMode.CONSTELLATION
-                        val bloom = if (constellation) 2.05f else 1.30f
+                        val bloom = when (mode) {
+                            VizMode.CONSTELLATION, VizMode.SLIPSTREAM, VizMode.ODYSSEY -> 2.05f
+                            else -> 1.30f
+                        }
                         postProcessor.present(bloom + 1.05f * input.intensity, 1.04f + 0.14f * input.intensity,
                             0f, 1.10f, 1f, 1f, 1f)
                     }

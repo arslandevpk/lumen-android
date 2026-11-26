@@ -106,7 +106,7 @@ class AudioWebScene : GlScene {
         pointScale = (width / 1080f).coerceIn(0.65f, 2.2f)
     }
 
-    override fun draw(bands: FloatArray, intensity: Float, timeSec: Float, dim: Float) {
+    override fun draw(pcm: FloatArray, bands: FloatArray, intensity: Float, timeSec: Float, dim: Float) {
         val dt = if (lastTime < 0f) 0.016f else (timeSec - lastTime).coerceIn(0f, 0.05f)
         lastTime = timeSec
 

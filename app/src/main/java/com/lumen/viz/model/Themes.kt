@@ -31,7 +31,8 @@ object Themes {
 enum class VizMode(val label: String) {
     BARS("Bars"), ORBIT("Orbit"), PULSE("Pulse"), WAVE("Wave"),
     MIRROR("Mirror"), DOTS("Dots"), RIBBON("Stereo Ribbon"), PRISM("Prism"),
-    CONSTELLATION("Constellation"), STARFIELD("Starfield"), REFLECTIONS("Reflections")
+    CONSTELLATION("Constellation"), STARFIELD("Starfield"), REFLECTIONS("Reflections"),
+    SLIPSTREAM("Slipstream"), ODYSSEY("Odyssey")
 }
 
 enum class AudioSource { DEMO, MIC, FILE, INTERNAL }
