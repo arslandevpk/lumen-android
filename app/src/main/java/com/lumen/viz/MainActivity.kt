@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pickDisplayMode()
+        pickDisplayMode(90f)
         engine = AudioEngine(applicationContext)
         engine.onStatus = { msg -> runOnUiThread { error = msg } }
         savedInstanceState?.let {
@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
                     onPlayPause = { engine.togglePlay() },
                     onSeek = { engine.seekRatio(it) },
                     onFullscreen = ::toggleFullscreen,
+                    onDisplayRate = ::pickDisplayMode,
                     onFftSize = { n ->
                         fftSize = n
                         engine.setFftSize(n)
@@ -174,15 +175,19 @@ class MainActivity : ComponentActivity() {
         error = message
     }
 
-    /** Request 1264x2780 at 90 Hz, the closest mode the panel offers. */
-    private fun pickDisplayMode() {
+    /** Pick the requested refresh rate at the current panel resolution. */
+    private fun pickDisplayMode(refreshRate: Float) {
         val d = display ?: return
-        val best = d.supportedModes
-            .filter {
-                (it.physicalWidth == 1264 && it.physicalHeight == 2780) ||
-                    (it.physicalWidth == 2780 && it.physicalHeight == 1264)
+        val current = d.mode
+        val nativeModes = d.supportedModes.filter {
+            (it.physicalWidth == 1264 && it.physicalHeight == 2780) ||
+                (it.physicalWidth == 2780 && it.physicalHeight == 1264)
+        }
+        val best = nativeModes.ifEmpty {
+            d.supportedModes.filter {
+                it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
             }
-            .minByOrNull { abs(it.refreshRate - 90f) } ?: return
+        }.minByOrNull { abs(it.refreshRate - refreshRate) } ?: return
         window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
     }
 

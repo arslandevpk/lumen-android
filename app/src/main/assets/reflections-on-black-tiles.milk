@@ -379,10 +379,11 @@ warp_18=`}
 comp_1=`shader_body
 comp_2=`{
 comp_3=`
-comp_4=`float3 crisp = tex2D(sampler_main,uv);
-comp_5=`float3 blur = GetBlur1(uv - 0.01*crisp);
-comp_6=`   
-comp_7=`float3 ret1 = crisp + saturate(3* (blur-float3(0.1,.1,.2)));
-comp_8=`
-comp_9=`ret = ret1*1.3;
-comp_10=`}
+comp_4=`uv = 0.5 + (uv - 0.5) * 1.055;
+comp_5=`uv = 1.0 - abs(1.0 - 2.0 * frac(uv * 0.5));
+comp_6=`float3 crisp = tex2D(sampler_main, uv);
+comp_7=`float3 blur = GetBlur1(uv - 0.01 * crisp);
+comp_8=`float3 edge = clamp(crisp - GetBlur1(uv), -0.25, 0.25);
+comp_9=`float3 ret1 = max(crisp + 0.18 * edge, 0.0) + 0.84 * saturate(3 * (blur - float3(0.1, 0.1, 0.2)));
+comp_10=`ret = ret1 * 1.3;
+comp_11=`}

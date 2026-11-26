@@ -2,6 +2,8 @@ package com.lumen.viz.ui
 
 import android.content.Context
 import android.opengl.GLSurfaceView
+import android.view.Surface
+import android.view.SurfaceHolder
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
@@ -23,6 +25,9 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
+private const val MILKDROP_FPS = 120f
+private const val MILKDROP_FRAME_NS = 1_000_000_000L / 120
+
 @Composable
 internal fun MilkdropVisualizer(audio: MilkdropAudio?, modifier: Modifier) {
     var failed by remember { mutableStateOf(false) }
@@ -40,6 +45,7 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
     private val pendingAudio = AtomicReference<MilkdropAudio?>(null)
     private val renderer = MilkdropRenderer()
     private var owner: LifecycleOwner? = null
+    private var nextFrameNs = 0L
 
     init {
         val preset = File(context.cacheDir, "reflections-on-black-tiles.milk")
@@ -49,10 +55,28 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
         renderer.presetPath = preset.absolutePath
         setEGLContextClientVersion(3)
         setRenderer(renderer)
+        renderMode = RENDERMODE_WHEN_DIRTY
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        super.surfaceChanged(holder, format, width, height)
+        if (holder.surface.isValid) {
+            holder.surface.setFrameRate(MILKDROP_FPS, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        }
     }
 
     fun submit(audio: MilkdropAudio?) {
         pendingAudio.set(audio)
+        val now = System.nanoTime()
+        // Track the deadline across display callbacks. Never skip inside onDrawFrame,
+        // because GLSurfaceView would still swap a buffer that was not drawn.
+        if (nextFrameNs != 0L && now + 1_000_000L < nextFrameNs) return
+        nextFrameNs = if (nextFrameNs == 0L || now - nextFrameNs >= MILKDROP_FRAME_NS) {
+            now + MILKDROP_FRAME_NS
+        } else {
+            nextFrameNs + MILKDROP_FRAME_NS
+        }
+        requestRender()
     }
 
     override fun onAttachedToWindow() {
@@ -69,6 +93,7 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
     }
 
     override fun onResume(owner: LifecycleOwner) {
+        nextFrameNs = 0L
         super<GLSurfaceView>.onResume()
     }
 
@@ -111,7 +136,7 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
             val audio = pendingAudio.get()
             val now = System.nanoTime()
             val pcm = if (audio != null && audio !== lastAudio) {
-                val elapsed = if (lastAudioTime == 0L) 1.0 / 60.0 else (now - lastAudioTime) / 1e9
+                val elapsed = if (lastAudioTime == 0L) 1.0 / MILKDROP_FPS else (now - lastAudioTime) / 1e9
                 lastAudioTime = now
                 val count = (elapsed * audio.sampleRate).toInt().coerceIn(1, audio.left.size)
                 val start = audio.left.size - count
