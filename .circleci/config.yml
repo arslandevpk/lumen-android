@@ -76,4 +76,6 @@ workflows:
       - milkdrop-runtime:
           filters:
             branches:
-              only: circleci-milkdrop-runtime
+              only:
+                - circleci-milkdrop-runtime
+                - copilot/lumen-additions
