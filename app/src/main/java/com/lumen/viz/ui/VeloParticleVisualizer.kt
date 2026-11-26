@@ -209,16 +209,27 @@ private class VeloParticleView(
                     if (postProcessor.isReady) postProcessor.present(1.5f, 1f, 0f, 1f, 1f, 1f, 1f)
                 } else {
                     if (mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY) {
-                        BeatPulse.update(input.pcm, timeSec)
+                        BeatPulse.update(input.pcm, input.intensity, timeSec)
                     }
                     scene.draw(input.pcm, input.bands, input.intensity, timeSec, 1f)
                     if (postProcessor.isReady) {
-                        val bloom = when (mode) {
-                            VizMode.CONSTELLATION, VizMode.SLIPSTREAM, VizMode.ODYSSEY -> 2.05f
-                            else -> 1.30f
+                        val useVeloProfile = mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY
+                        val punch = if (useVeloProfile) BeatPulse.envelope else 0f
+                        val bloomIntensity = if (useVeloProfile) {
+                            1f + punch * 1.8f
+                        } else {
+                            val bloom = if (mode == VizMode.CONSTELLATION) 2.05f else 1.30f
+                            bloom + 1.05f * input.intensity
                         }
-                        postProcessor.present(bloom + 1.05f * input.intensity, 1.04f + 0.14f * input.intensity,
-                            0f, 1.10f, 1f, 1f, 1f)
+                        postProcessor.present(
+                            bloomIntensity,
+                            if (useVeloProfile) 1f + punch * 0.3f else 1.04f + 0.14f * input.intensity,
+                            0f,
+                            if (useVeloProfile) 1f else 1.10f,
+                            1f,
+                            1f,
+                            1f,
+                        )
                     }
                 }
                 if (!reportedFrame) {

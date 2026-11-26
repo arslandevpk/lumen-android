@@ -29,16 +29,18 @@ internal object BeatPulse {
     }
 
     @Synchronized
-    fun update(pcm: FloatArray, timeSec: Float) {
+    fun update(pcm: FloatArray, loudness: Float, timeSec: Float) {
         val dt = if (lastTimeSec < 0f) 0.016f else (timeSec - lastTimeSec).coerceIn(0f, 0.1f)
         lastTimeSec = timeSec
-        if (detector.update(pcm, timeSec)) {
-            envelope = 1f
+        if (detector.update(pcm, timeSec) && loudness > 0f) {
+            envelope = loudness.coerceIn(0f, 1f)
             beatCount++
         } else {
-            envelope = (envelope - dt * 3f).coerceAtLeast(0f)
+            envelope = (envelope - dt * PUNCH_FALL).coerceAtLeast(0f)
         }
     }
+
+    private const val PUNCH_FALL = 3.5f
 }
 
 private class BassOnsetDetector {
