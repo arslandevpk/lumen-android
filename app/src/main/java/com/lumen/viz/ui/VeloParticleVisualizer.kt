@@ -86,8 +86,13 @@ private class VeloParticleView(
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         super.surfaceChanged(holder, format, width, height)
-        if (mode == null && holder.surface.isValid) {
-            holder.surface.setFrameRate(INTRO_FPS, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        if (holder.surface.isValid) {
+            val requestedRate = when (mode) {
+                null -> INTRO_FPS
+                VizMode.SLIPSTREAM, VizMode.ODYSSEY -> 120f
+                else -> return
+            }
+            holder.surface.setFrameRate(requestedRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
         }
     }
 

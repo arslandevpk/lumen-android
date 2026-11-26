@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pickDisplayMode(90f)
+        pickDisplayMode(90f, useVeloRefreshPolicy = false)
         engine = AudioEngine(applicationContext)
         engine.onStatus = { msg -> runOnUiThread { error = msg } }
         savedInstanceState?.let {
@@ -176,18 +176,25 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Pick the requested refresh rate at the current panel resolution. */
-    private fun pickDisplayMode(refreshRate: Float) {
+    private fun pickDisplayMode(refreshRate: Float, useVeloRefreshPolicy: Boolean) {
         val d = display ?: return
         val current = d.mode
         val nativeModes = d.supportedModes.filter {
             (it.physicalWidth == 1264 && it.physicalHeight == 2780) ||
                 (it.physicalWidth == 2780 && it.physicalHeight == 1264)
         }
-        val best = nativeModes.ifEmpty {
+        val availableModes = nativeModes.ifEmpty {
             d.supportedModes.filter {
                 it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
             }
-        }.minByOrNull { abs(it.refreshRate - refreshRate) } ?: return
+        }
+        val best = if (useVeloRefreshPolicy) {
+            availableModes.firstOrNull { abs(it.refreshRate - 120f) < 0.5f }
+                ?: availableModes.firstOrNull { abs(it.refreshRate - 90f) < 0.5f }
+                ?: availableModes.firstOrNull { abs(it.refreshRate - 60f) < 0.5f }
+        } else {
+            availableModes.minByOrNull { abs(it.refreshRate - refreshRate) }
+        } ?: return
         window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
     }
 

@@ -106,7 +106,7 @@ fun VisualizerScreen(
     onPlayPause: () -> Unit,
     onSeek: (Float) -> Unit,
     onFullscreen: () -> Unit,
-    onDisplayRate: (Float) -> Unit,
+    onDisplayRate: (Float, Boolean) -> Unit,
     onFftSize: (Int) -> Unit,
 ) {
     var mode by rememberSaveable { mutableStateOf(VizMode.BARS) }
@@ -154,9 +154,14 @@ fun VisualizerScreen(
             fullscreenToolbar = false
         }
     }
-    val displayRate = if (!intro && mode == VizMode.REFLECTIONS) 120f else 90f
-    LaunchedEffect(displayRate) {
-        onDisplayRate(displayRate)
+    val lockVeloRefreshRate = mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY
+    val displayRate = when {
+        lockVeloRefreshRate -> 120f
+        !intro && mode == VizMode.REFLECTIONS -> 120f
+        else -> 90f
+    }
+    LaunchedEffect(displayRate, lockVeloRefreshRate) {
+        onDisplayRate(displayRate, lockVeloRefreshRate)
     }
     LaunchedEffect(intro) {
         if (intro) {
