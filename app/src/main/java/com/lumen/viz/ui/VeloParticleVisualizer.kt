@@ -61,6 +61,10 @@ private val EMPTY_BANDS = FloatArray(0)
 private val EMPTY_PCM = FloatArray(256)
 private const val INTRO_FPS = 90f
 private const val INTRO_FRAME_NS = 1_000_000_000L / 90
+private const val VELO_MONO_SATURATION = 0f
+private const val VELO_MONO_TINT_R = 0.55f
+private const val VELO_MONO_TINT_G = 1f
+private const val VELO_MONO_TINT_B = 0.7f
 
 private class VeloParticleView(
     context: Context,
@@ -221,19 +225,19 @@ private class VeloParticleView(
                         val useVeloProfile = mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY
                         val punch = if (useVeloProfile) BeatPulse.envelope else 0f
                         val bloomIntensity = if (useVeloProfile) {
-                            1f + punch * 1.8f
+                            1f + punch * 2.2f
                         } else {
                             val bloom = if (mode == VizMode.CONSTELLATION) 2.05f else 1.30f
                             bloom + 1.05f * input.intensity
                         }
                         postProcessor.present(
                             bloomIntensity,
-                            if (useVeloProfile) 1f + punch * 0.3f else 1.04f + 0.14f * input.intensity,
+                            if (useVeloProfile) 1f + punch * 0.35f else 1.04f + 0.14f * input.intensity,
                             0f,
-                            if (useVeloProfile) 1f else 1.10f,
-                            1f,
-                            1f,
-                            1f,
+                            if (useVeloProfile) VELO_MONO_SATURATION else 1.10f,
+                            if (useVeloProfile) VELO_MONO_TINT_R else 1f,
+                            if (useVeloProfile) VELO_MONO_TINT_G else 1f,
+                            if (useVeloProfile) VELO_MONO_TINT_B else 1f,
                         )
                     }
                 }
