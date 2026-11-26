@@ -3,6 +3,8 @@ package com.lumen.viz.ui
 import android.content.Context
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
+import android.view.Surface
+import android.view.SurfaceHolder
 import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,6 +55,8 @@ internal fun VeloParticleSurface(mode: VizMode?, frame: Frame?, frameTimeMs: Lon
 }
 
 private val EMPTY_BANDS = FloatArray(0)
+private const val INTRO_FPS = 90f
+private const val INTRO_FRAME_NS = 1_000_000_000L / 90
 
 private class VeloParticleView(
     context: Context,
@@ -63,6 +67,7 @@ private class VeloParticleView(
 
     private val latest = AtomicReference(Input(FloatArray(3), 0f, 0L))
     private var owner: LifecycleOwner? = null
+    private var nextIntroFrameNs = 0L
 
     init {
         setEGLContextClientVersion(3)
@@ -70,7 +75,23 @@ private class VeloParticleView(
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        super.surfaceChanged(holder, format, width, height)
+        if (mode == null && holder.surface.isValid) {
+            holder.surface.setFrameRate(INTRO_FPS, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        }
+    }
+
     fun submit(frame: Frame?, timeMs: Long) {
+        if (mode == null) {
+            val now = System.nanoTime()
+            if (nextIntroFrameNs != 0L && now + 1_000_000L < nextIntroFrameNs) return
+            nextIntroFrameNs = if (nextIntroFrameNs == 0L || now - nextIntroFrameNs >= INTRO_FRAME_NS) {
+                now + INTRO_FRAME_NS
+            } else {
+                nextIntroFrameNs + INTRO_FRAME_NS
+            }
+        }
         val bars = frame?.bars ?: EMPTY_BANDS
         val bands = FloatArray(3)
         for (i in bars.indices) {
@@ -93,7 +114,10 @@ private class VeloParticleView(
         super.onDetachedFromWindow()
     }
 
-    override fun onResume(owner: LifecycleOwner) = super<GLSurfaceView>.onResume()
+    override fun onResume(owner: LifecycleOwner) {
+        nextIntroFrameNs = 0L
+        super<GLSurfaceView>.onResume()
+    }
     override fun onPause(owner: LifecycleOwner) = super<GLSurfaceView>.onPause()
 
     private inner class ParticleRenderer : GLSurfaceView.Renderer {
