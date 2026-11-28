@@ -1,61 +1,54 @@
 version: "2.1"
-setup: true
-
-orbs:
-  continuation: circleci/continuation@1.1.0
-
 jobs:
-  build-android:
-    docker:
-      - image: cimg/android:2026.11
+  probe-android-gpu:
+    machine:
+      image: linux-cuda-12:default
+    resource_class: gpu.nvidia.small
     steps:
-      - checkout
       - run:
-          name: Install Android build tools
+          name: Verify NVIDIA and KVM access
           command: |
-            sdkmanager --licenses < <(yes)
-            sdkmanager "platforms;android-35" "build-tools;34.0.0" \
-              "ndk;27.2.12479018" "cmake;3.22.1"
+            nvidia-smi -L
+            ls -l /dev/kvm /dev/dri || true
+            test -c /dev/kvm && test -r /dev/kvm && test -w /dev/kvm || {
+              echo 'KVM is unavailable to this GPU executor.'
+              exit 1
+            }
       - run:
-          name: Install Gradle
+          name: Boot Android with host GPU and inspect guest renderer
           command: |
-            curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip \
-              -o /tmp/gradle-8.9.zip
-            unzip -q /tmp/gradle-8.9.zip -d /tmp
-            echo 'export GRADLE_BIN=/tmp/gradle-8.9/bin/gradle' >> "$BASH_ENV"
-      - run:
-          name: Run Lumen unit tests
-          command: circleci testsuite run "lumen unit tests"
-      - store_test_results:
-          path: build/circleci-test-results
-      - run:
-          name: Build and sign Lumen debug APK
-          command: |
-            set +x
-            : "${LUMEN_KEYSTORE_BASE64:?Set LUMEN_KEYSTORE_BASE64 in CircleCI}"
-            : "${LUMEN_KEYSTORE_PASSWORD:?Set LUMEN_KEYSTORE_PASSWORD in CircleCI}"
-            : "${LUMEN_KEY_ALIAS:?Set LUMEN_KEY_ALIAS in CircleCI}"
-            umask 077
-            keystore="$(mktemp)"
-            trap 'rm -f -- "$keystore"' EXIT
-            printf '%s' "$LUMEN_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-            unset LUMEN_KEYSTORE_BASE64
-            "$GRADLE_BIN" --no-daemon "-PlumenSigningKeystore=$keystore" :app:assembleDebug
-            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs \
-              app/build/outputs/apk/debug/app-debug.apk
-      - run:
-          name: Verify ARM64 MilkDrop library in APK
-          command: unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -Fx lib/arm64-v8a/liblumen_milkdrop.so
+            set -euo pipefail
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq openjdk-17-jre-headless unzip
+            export ANDROID_HOME="$HOME/android-sdk"
+            mkdir -p "$ANDROID_HOME/cmdline-tools" /tmp/android-gpu-probe
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/android-tools.zip
+            unzip -q /tmp/android-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+            tools="$ANDROID_HOME/cmdline-tools/cmdline-tools/bin"
+            "$tools/sdkmanager" --licenses < <(yes) >/dev/null
+            "$tools/sdkmanager" platform-tools emulator "system-images;android-35;google_apis;x86_64"
+            emulator="$ANDROID_HOME/emulator/emulator"
+            adb="$ANDROID_HOME/platform-tools/adb"
+            "$emulator" -accel-check
+            echo no | "$tools/avdmanager" create avd --force --name gpu-probe --package "system-images;android-35;google_apis;x86_64"
+            "$emulator" -avd gpu-probe -accel on -gpu host -no-window -no-audio -no-snapshot > /tmp/android-gpu-probe/emulator.log 2>&1 &
+            emulator_pid=$!
+            trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+            for attempt in $(seq 1 90); do
+              kill -0 "$emulator_pid" || { tail -100 /tmp/android-gpu-probe/emulator.log; exit 1; }
+              if [[ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+              sleep 2
+            done
+            [[ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]
+            "$adb" shell dumpsys SurfaceFlinger > /tmp/android-gpu-probe/surfaceflinger.txt
+            renderer="$(grep -im1 'GLES:' /tmp/android-gpu-probe/surfaceflinger.txt)"
+            echo "$renderer"
+            printf "%s\n" "$renderer" | grep -qi NVIDIA
+            ! printf "%s\n" "$renderer" | grep -Eqi 'SwiftShader|llvmpipe|softpipe'
       - store_artifacts:
-          path: app/build/outputs/apk/debug/app-debug.apk
-
+          path: /tmp/android-gpu-probe
 workflows:
-  lumen:
-    when: pipeline.git.branch == "copilot/lumen-additions"
+  android-gpu-probe:
+    when: pipeline.git.branch == "ci/android-gpu-probe"
     jobs:
-      - build-android
-      - continuation/continue:
-          name: start-runtime-tests
-          configuration_path: .circleci/runtime-workflow.yml
-          requires:
-            - build-android
+      - probe-android-gpu
