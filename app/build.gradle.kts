@@ -34,6 +34,20 @@ android {
         }
     }
 
+    providers.gradleProperty("lumenSigningKeystore").orNull?.let { keystorePath ->
+        // Keep the diagnostic APK debuggable while using a stable sideload identity.
+        val persistentSigning = signingConfigs.create("persistentDebug") {
+            storeFile = file(keystorePath)
+            storeType = "PKCS12"
+            storePassword = providers.environmentVariable("LUMEN_KEYSTORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("LUMEN_KEY_ALIAS").get()
+            keyPassword = storePassword
+        }
+        buildTypes.named("debug") {
+            signingConfig = persistentSigning
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
