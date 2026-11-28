@@ -1,5 +1,6 @@
 package com.lumen.viz.ui
 
+import com.lumen.viz.BuildConfig
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -107,6 +108,7 @@ fun VisualizerScreen(
     onSeek: (Float) -> Unit,
     onFullscreen: () -> Unit,
     onDisplayRate: (Float, Boolean) -> Unit,
+    onExportCaptureDiagnostics: () -> Unit,
     onFftSize: (Int) -> Unit,
 ) {
     var mode by rememberSaveable { mutableStateOf(VizMode.BARS) }
@@ -300,6 +302,14 @@ fun VisualizerScreen(
                         enabled = selected == AudioSource.FILE && fileName != null,
                     ) { onPlayPause() }
                     IconButton(Icons.Filled.Tune, "FFT size") { showFft = true }
+                }
+
+                if (BuildConfig.DEBUG) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onExportCaptureDiagnostics) {
+                            Text("Export capture diagnostics", color = MUTED, fontFamily = BODY, fontSize = 12.sp)
+                        }
+                    }
                 }
 
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

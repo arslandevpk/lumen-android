@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,9 +22,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.lumen.viz.audio.AudioEngine
+import com.lumen.viz.audio.CaptureDiagnostics
 import com.lumen.viz.audio.ProjectionService
 import com.lumen.viz.model.AudioSource
 import com.lumen.viz.ui.VisualizerScreen
+import java.io.IOException
 import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
@@ -42,6 +45,12 @@ class MainActivity : ComponentActivity() {
     ) { granted ->
         val src = pending
         pending = null
+        if (src == AudioSource.INTERNAL) {
+            CaptureDiagnostics.info(
+                "InternalCapture",
+                "RECORD_AUDIO permission ${if (granted) "granted" else "denied"}",
+            )
+        }
         if (granted && src != null) {
             choose(src)
         } else {
@@ -66,10 +75,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val captureDiagnosticsPicker = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri == null) {
+            CaptureDiagnostics.info("InternalCapture", "Diagnostics export cancelled in document picker")
+        } else {
+            try {
+                val output = contentResolver.openOutputStream(uri)
+                    ?: throw IOException("Could not open the selected document")
+                output.bufferedWriter(Charsets.UTF_8).use {
+                    it.write(CaptureDiagnostics.export())
+                }
+                Toast.makeText(this, "Capture diagnostics exported", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                CaptureDiagnostics.error("InternalCapture", "Could not export capture diagnostics", e)
+                error = "Could not export capture diagnostics: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
+
     private val projectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
         val data = res.data
+        CaptureDiagnostics.info(
+            "InternalCapture",
+            "MediaProjection consent ${if (res.resultCode == RESULT_OK && data != null) "granted" else "denied"}",
+        )
         if (res.resultCode == RESULT_OK && data != null) {
             ProjectionService.onProjection = {
                 selected = AudioSource.INTERNAL
@@ -80,7 +113,8 @@ class MainActivity : ComponentActivity() {
             ProjectionService.onCaptureEnded = ::resetInternalCapture
             try {
                 ProjectionService.start(this, res.resultCode, data)
-            } catch (_: RuntimeException) {
+            } catch (e: RuntimeException) {
+                CaptureDiagnostics.error("InternalCapture", "Could not start projection service", e)
                 resetInternalCapture("Could not start internal audio capture. Try Internal audio again.")
             }
         } else {
@@ -119,6 +153,7 @@ class MainActivity : ComponentActivity() {
                     onSeek = { engine.seekRatio(it) },
                     onFullscreen = ::toggleFullscreen,
                     onDisplayRate = ::pickDisplayMode,
+                    onExportCaptureDiagnostics = ::exportCaptureDiagnostics,
                     onFftSize = { n ->
                         fftSize = n
                         engine.setFftSize(n)
@@ -175,6 +210,15 @@ class MainActivity : ComponentActivity() {
         error = message
     }
 
+    private fun exportCaptureDiagnostics() {
+        if (!BuildConfig.DEBUG) return
+        CaptureDiagnostics.info(
+            "InternalCapture",
+            "Diagnostics export requested; source=$selected; fftSize=$fftSize",
+        )
+        captureDiagnosticsPicker.launch("lumen-capture-diagnostics-${System.currentTimeMillis()}.txt")
+    }
+
     /** Pick the requested refresh rate at the current panel resolution. */
     private fun pickDisplayMode(refreshRate: Float, useVeloRefreshPolicy: Boolean) {
         val d = display ?: return
@@ -220,12 +264,17 @@ class MainActivity : ComponentActivity() {
         when (src) {
             AudioSource.FILE -> filePicker.launch(arrayOf("audio/*"))
             AudioSource.INTERNAL -> {
+                CaptureDiagnostics.info("InternalCapture", "Internal audio capture requested")
                 val mpm = getSystemService(MediaProjectionManager::class.java)
                 val consent = if (Build.VERSION.SDK_INT >= 34) {
                     mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
                 } else {
                     mpm.createScreenCaptureIntent()
                 }
+                CaptureDiagnostics.info(
+                    "InternalCapture",
+                    "Launching ${if (Build.VERSION.SDK_INT >= 34) "default-display" else "screen"} capture consent",
+                )
                 projectionLauncher.launch(consent)
             }
             else -> {

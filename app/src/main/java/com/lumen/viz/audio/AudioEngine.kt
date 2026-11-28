@@ -60,6 +60,7 @@ class AudioEngine(private val context: Context) {
     private var latestSampleCount = 0
     private val smooth = FloatArray(BARS)
     private val smoothSpectrum = FloatArray(128)
+    private var lastInternalFrameDiagMs = 0L
     private var lastFrameMs: Long? = null
     private var elapsedMs = 1000f / 90f
     @Volatile private var running = false
@@ -98,7 +99,10 @@ class AudioEngine(private val context: Context) {
                 AudioSource.MIC -> { startRecord(buildMic()); null }
                 AudioSource.INTERNAL -> {
                     val proj: MediaProjection = ProjectionService.projection
-                        ?: return "Screen capture not granted"
+                        ?: run {
+                            CaptureDiagnostics.warn(TAG, "Internal audio requested without an active projection")
+                            return "Screen capture not granted"
+                        }
                     startRecord(buildInternal(proj))
                     attachOutputMixVisualizer()
                     null
@@ -110,7 +114,11 @@ class AudioEngine(private val context: Context) {
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "start $src failed", e)
+            if (src == AudioSource.INTERNAL) {
+                CaptureDiagnostics.error(TAG, "Starting internal audio failed", e)
+            } else {
+                Log.e(TAG, "start $src failed", e)
+            }
             stop()
             "Could not start $src: ${e.javaClass.simpleName}: ${e.message}"
         }
@@ -203,11 +211,21 @@ class AudioEngine(private val context: Context) {
                 null
             }
             if (stereo) outputMixHasSignal = mix != null
-            if (mix != null) {
+            val frame = if (mix != null) {
                 signalFrame(mix, null, viz?.samplingRate?.div(1000f) ?: RATE.toFloat(), sens, n, milkdrop)
             } else {
                 signalFrame(left, right, RATE.toFloat(), sens, n, milkdrop)
             }
+            if (stereo && nowMs - lastInternalFrameDiagMs >= 3000L) {
+                lastInternalFrameDiagMs = nowMs
+                CaptureDiagnostics.info(
+                    TAG,
+                    "internal frame: input=${if (mix != null) "output-mix fallback" else "AudioRecord"}, " +
+                        "samples=${mix?.size ?: left.size}, fft=${frame.effectiveFftSize}, " +
+                        "intensity=${frame.intensity}",
+                )
+            }
+            frame
         }
         AudioSource.FILE -> if (isPlaying()) fileFrame(sens, milkdrop) else synthFrame(nowMs, sens)
     }
@@ -233,6 +251,10 @@ class AudioEngine(private val context: Context) {
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
             .build()
+        CaptureDiagnostics.info(
+            TAG,
+            "Playback capture configured: usages=MEDIA,GAME,UNKNOWN; sampleRate=$RATE; channels=stereo; encoding=PCM16",
+        )
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(RATE)
@@ -255,41 +277,77 @@ class AudioEngine(private val context: Context) {
         val internal = source == AudioSource.INTERNAL
         rec.startRecording()
         check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord did not start" }
+        if (internal) {
+            CaptureDiagnostics.info(
+                TAG,
+                "internal AudioRecord started: state=${rec.state}, channels=$ch, " +
+                    "sampleRate=${rec.format.sampleRate}, bufferFrames=${rec.bufferSizeInFrames}",
+            )
+        }
         thread = Thread {
             val buf = ShortArray(MAX_FFT * 2)
             var lastSound = System.currentTimeMillis()
+            var lastReadDiag = lastSound
+            var readCalls = 0
+            var zeroReads = 0
+            var shortValuesRead = 0L
+            var highestPeak = 0
+            var audibleReads = 0
             var warned = false
             while (running && thread === Thread.currentThread()) {
                 val n = fftSize
                 val r = rec.read(buf, 0, n * ch)
                 if (!running || thread !== Thread.currentThread()) break
+                readCalls++
                 if (r < 0) {
-                    Log.e(TAG, "AudioRecord.read failed: $r")
+                    CaptureDiagnostics.error(TAG, "AudioRecord.read failed: $r")
                     onStatus?.invoke("Capture stopped (error $r). Try Internal again.")
                     break
                 }
-                if (r == 0) continue
-                val frames = r / ch
-                var peak = 0
-                synchronized(lock) {
-                    if (!running || thread !== Thread.currentThread() || n != fftSize) return@synchronized
-                    val count = min(frames, n)
-                    for (i in 0 until count) {
-                        val left = buf[i * ch].toInt()
-                        val right = if (ch > 1) buf[i * ch + 1].toInt() else left
-                        latestLeft[i] = left / 32768f
-                        latestRight[i] = right / 32768f
-                        peak = max(peak, max(abs(left), abs(right)))
+                if (r == 0) {
+                    zeroReads++
+                } else {
+                    shortValuesRead += r
+                    val frames = r / ch
+                    var peak = 0
+                    synchronized(lock) {
+                        if (!running || thread !== Thread.currentThread() || n != fftSize) return@synchronized
+                        val count = min(frames, n)
+                        for (i in 0 until count) {
+                            val left = buf[i * ch].toInt()
+                            val right = if (ch > 1) buf[i * ch + 1].toInt() else left
+                            latestLeft[i] = left / 32768f
+                            latestRight[i] = right / 32768f
+                            peak = max(peak, max(abs(left), abs(right)))
+                        }
+                        latestSampleCount = count
                     }
-                    latestSampleCount = count
+                    highestPeak = max(highestPeak, peak)
+                    if (peak > CAPTURE_SIGNAL_THRESHOLD * 32768f) audibleReads++
+                    if (peak > CAPTURE_SIGNAL_THRESHOLD * 32768f || (internal && outputMixHasSignal)) {
+                        lastSound = System.currentTimeMillis()
+                        if (warned) { warned = false; onStatus?.invoke(null) }
+                    } else if (internal && !warned && System.currentTimeMillis() - lastSound > 4000) {
+                        warned = true
+                        CaptureDiagnostics.warn(TAG, "internal capture silent for 4s")
+                        onStatus?.invoke("No internal audio captured. Play music in an app that allows capture.")
+                    }
                 }
-                if (peak > CAPTURE_SIGNAL_THRESHOLD * 32768f || (internal && outputMixHasSignal)) {
-                    lastSound = System.currentTimeMillis()
-                    if (warned) { warned = false; onStatus?.invoke(null) }
-                } else if (internal && !warned && System.currentTimeMillis() - lastSound > 4000) {
-                    warned = true
-                    Log.w(TAG, "internal capture silent for 4s")
-                    onStatus?.invoke("No internal audio captured. Play music in an app that allows capture.")
+
+                val now = System.currentTimeMillis()
+                if (internal && now - lastReadDiag >= 3000L) {
+                    CaptureDiagnostics.info(
+                        TAG,
+                        "internal reads: calls=$readCalls, zero=$zeroReads, shortValues=$shortValuesRead, " +
+                            "maxPeak=$highestPeak/32768, audibleReads=$audibleReads, " +
+                            "outputMixHasSignal=$outputMixHasSignal",
+                    )
+                    lastReadDiag = now
+                    readCalls = 0
+                    zeroReads = 0
+                    shortValuesRead = 0L
+                    highestPeak = 0
+                    audibleReads = 0
                 }
             }
         }.apply { isDaemon = true }
@@ -312,7 +370,7 @@ class AudioEngine(private val context: Context) {
         val effect = try {
             Visualizer(0)
         } catch (e: RuntimeException) {
-            Log.w(TAG, "Output-mix visualizer unavailable", e)
+            CaptureDiagnostics.warn(TAG, "Output-mix visualizer unavailable", e)
             return
         }
         try {
@@ -322,7 +380,7 @@ class AudioEngine(private val context: Context) {
             viz = effect
         } catch (e: RuntimeException) {
             effect.release()
-            Log.w(TAG, "Could not enable output-mix visualizer", e)
+            CaptureDiagnostics.warn(TAG, "Could not enable output-mix visualizer", e)
         }
     }
 

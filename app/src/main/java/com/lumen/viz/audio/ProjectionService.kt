@@ -13,7 +13,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.util.Log
 
 /**
  * Foreground service required by Android 14+ before MediaProjection can be used.
@@ -49,10 +48,12 @@ class ProjectionService : Service() {
         try {
             // Promote the service before obtaining the projection token.
             startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            CaptureDiagnostics.info("ProjectionService", "Foreground media-projection service started")
             val request = requireNotNull(intent)
             val data = requireNotNull(readData(request))
             val mpm = getSystemService(MediaProjectionManager::class.java)
             val p = checkNotNull(mpm.getMediaProjection(request.getIntExtra("code", 0), data))
+            CaptureDiagnostics.info("ProjectionService", "MediaProjection token acquired by foreground service")
             val oldProjection = projection
             projection = p
             oldProjection?.stop()
@@ -60,12 +61,13 @@ class ProjectionService : Service() {
                 override fun onStop() {
                     if (projection !== p) return
                     projection = null
+                    CaptureDiagnostics.info("ProjectionService", "MediaProjection stopped by the system or user")
                     onCaptureEnded?.invoke("Internal audio capture ended. Tap Internal audio to restart.")
                     stopSelf()
                 }
             }, Handler(Looper.getMainLooper()))
         } catch (e: RuntimeException) {
-            Log.e("ProjectionService", "Could not start playback capture", e)
+            CaptureDiagnostics.error("ProjectionService", "Could not start playback capture", e)
             onCaptureEnded?.invoke("Could not start internal audio capture. Try Internal audio again.")
             stopSelf()
             return START_NOT_STICKY
@@ -79,6 +81,7 @@ class ProjectionService : Service() {
     override fun onDestroy() {
         val active = projection
         projection = null
+        CaptureDiagnostics.info("ProjectionService", "Foreground service destroyed; activeProjection=${active != null}")
         active?.stop()
         super.onDestroy()
     }
