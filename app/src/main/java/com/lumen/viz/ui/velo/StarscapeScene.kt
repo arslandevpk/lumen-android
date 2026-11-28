@@ -127,6 +127,7 @@ class StarscapeScene : GlScene {
     private var lastTime = -1f
 
     private var previousIntensity = 0f
+    private var previousPcmTransient = 0f
     private var lastFlashTime = -1f
     private var flash = 0f       // beat-flash envelope, decays each frame
     private var flashHue = 0f    // cycles per beat for varied flash colours
@@ -166,19 +167,19 @@ class StarscapeScene : GlScene {
         this.aspect = aspect
     }
 
-    override fun draw(
-        pcm: FloatArray, bands: FloatArray, spectrum: FloatArray,
-        intensity: Float, timeSec: Float, dim: Float,
-    ) {
+    override fun draw(audio: PresetAudioResponse, timeSec: Float, dim: Float) {
         val dt = if (lastTime < 0f) 0.016f else (timeSec - lastTime).coerceIn(0f, 0.05f)
         lastTime = timeSec
 
         // Accumulate flight distance — bass accelerates the warp.
-        travel = (travel + (BASE_SPEED + bands[0] * BASS_BOOST) * dt) % 1f
+        travel = (travel + (BASE_SPEED + audio.low * BASS_BOOST) * dt) % 1f
 
         // Beat → flash a subset of stars bright + coloured; cycle hue per beat.
-        val accent = intensity > 0.28f && intensity - previousIntensity > 0.035f
-        previousIntensity = intensity
+        val pcmTransient = audio.pcmTransient
+        val pcmAccent = pcmTransient > 0.35f && previousPcmTransient <= 0.35f
+        val accent = (audio.intensity > 0.28f && audio.intensity - previousIntensity > 0.035f) || pcmAccent
+        previousIntensity = audio.intensity
+        previousPcmTransient = pcmTransient
         if (accent && timeSec - lastFlashTime > 0.18f) {
             lastFlashTime = timeSec
             flash = 1f
@@ -195,7 +196,7 @@ class StarscapeScene : GlScene {
         GLES20.glUniform1f(uAspect, aspect)
         GLES20.glUniform1f(uTime, timeSec)
         GLES20.glUniform1f(uDim, dim)
-        GLES20.glUniform3f(uBands, bands[0], bands[1], bands[2])
+        GLES20.glUniform3f(uBands, audio.low, audio.mid, audio.high)
         GLES20.glUniform1f(uFlash, flash)
         GLES20.glUniform1f(uFlashHue, flashHue)
 

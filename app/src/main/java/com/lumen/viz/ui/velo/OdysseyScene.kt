@@ -56,6 +56,7 @@ class OdysseyScene : GlScene {
 
     private var travel = 0f
     private var speed = 1f
+    private val audioBands = FloatArray(3)
     private var lastTime = -1f
 
     private var w = 1
@@ -86,29 +87,29 @@ class OdysseyScene : GlScene {
         movements.forEach { it.onResize(width, height, aspect) }
     }
 
-    override fun draw(
-        pcm: FloatArray, bands: FloatArray, spectrum: FloatArray,
-        intensity: Float, timeSec: Float, dim: Float,
-    ) {
+    override fun draw(audio: PresetAudioResponse, timeSec: Float, dim: Float) {
         val dt = if (lastTime < 0f) 0.016f else (timeSec - lastTime).coerceIn(0f, 0.05f)
         lastTime = timeSec
+        audioBands[0] = audio.low
+        audioBands[1] = audio.mid
+        audioBands[2] = audio.high
 
         // Shared flight: bass accelerates the journey; travel is monotonic.
-        speed += ((1f + bands[0] * 2.0f) - speed) * 0.05f
+        speed += ((1f + audio.low * 2.0f) - speed) * 0.05f
         travel += speed * dt * BASE_FLOW
 
         // Lazy-start the world timer when the scene first runs (the global clock is
         // already well past 0 by the time the user selects Odyssey).
-        if (lastSwitch < 0f) { lastSwitch = timeSec; prevBeatCount = BeatPulse.beatCount }
+        if (lastSwitch < 0f) { lastSwitch = timeSec; prevBeatCount = audio.beatCount }
 
-        updateSchedule(timeSec)
-        val beat = BeatPulse.envelope
+        updateSchedule(timeSec, audio.beatCount)
+        val beat = audio.beat
 
         // Fallback for devices where the FP16 FBOs are incomplete: draw the active
         // world straight to the target, no cross-fade.
         if (!fbosReady) {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-            movements[current].draw(timeSec, bands, travel, beat)
+            movements[current].draw(timeSec, audioBands, travel, beat)
             return
         }
 
@@ -127,8 +128,8 @@ class OdysseyScene : GlScene {
             }
         }
 
-        renderWorldTo(fboA, movements[current], timeSec, bands, travel, beat)
-        if (transitioning) renderWorldTo(fboB, movements[target], timeSec, bands, travel, beat)
+        renderWorldTo(fboA, movements[current], timeSec, audioBands, travel, beat)
+        if (transitioning) renderWorldTo(fboB, movements[target], timeSec, audioBands, travel, beat)
 
         // Composite to the renderer's (post) target.
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, target0[0])
@@ -144,8 +145,7 @@ class OdysseyScene : GlScene {
     }
 
     /** Decide when to begin the next cut: every [MOVEMENT_SEC], snapped to a beat. */
-    private fun updateSchedule(timeSec: Float) {
-        val bc = BeatPulse.beatCount
+    private fun updateSchedule(timeSec: Float, bc: Int) {
         val beatNow = bc != prevBeatCount
         prevBeatCount = bc
         if (transStart >= 0f) return

@@ -27,7 +27,6 @@ import com.lumen.viz.audio.ProjectionService
 import com.lumen.viz.model.AudioSource
 import com.lumen.viz.ui.VisualizerScreen
 import java.io.IOException
-import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
 
@@ -222,23 +221,7 @@ class MainActivity : ComponentActivity() {
     /** Pick the requested refresh rate at the current panel resolution. */
     private fun pickDisplayMode(refreshRate: Float, useVeloRefreshPolicy: Boolean) {
         val d = display ?: return
-        val current = d.mode
-        val nativeModes = d.supportedModes.filter {
-            (it.physicalWidth == 1264 && it.physicalHeight == 2780) ||
-                (it.physicalWidth == 2780 && it.physicalHeight == 1264)
-        }
-        val availableModes = nativeModes.ifEmpty {
-            d.supportedModes.filter {
-                it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
-            }
-        }
-        val best = if (useVeloRefreshPolicy) {
-            availableModes.firstOrNull { abs(it.refreshRate - 120f) < 0.5f }
-                ?: availableModes.firstOrNull { abs(it.refreshRate - 90f) < 0.5f }
-                ?: availableModes.firstOrNull { abs(it.refreshRate - 60f) < 0.5f }
-        } else {
-            availableModes.minByOrNull { abs(it.refreshRate - refreshRate) }
-        } ?: return
+        val best = DisplayModePolicy.select(d.supportedModes, d.mode, refreshRate, useVeloRefreshPolicy) ?: return
         window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
     }
 

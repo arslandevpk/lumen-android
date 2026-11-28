@@ -215,16 +215,14 @@ class SlipstreamScene : GlScene {
         }
     }
 
-    override fun draw(
-        pcm: FloatArray, bands: FloatArray, spectrum: FloatArray,
-        intensity: Float, timeSec: Float, dim: Float,
-    ) {
+    override fun draw(audio: PresetAudioResponse, timeSec: Float, dim: Float) {
         if (broken || surfaceW == 0) return
         if (lastT < 0f) lastT = timeSec
         val dt = (timeSec - lastT).coerceIn(0f, 0.1f)
         lastT = timeSec
 
-        val env = BeatPulse.envelope
+        val env = audio.beat
+        val pcm = requireNotNull(audio.pcm)
         if (env > 0.55f && lastEnv <= 0.55f) burstAt = timeSec
         lastEnv = env
         val burst = kotlin.math.exp(-(timeSec - burstAt).coerceAtLeast(0f) * 5.5f)
@@ -235,8 +233,8 @@ class SlipstreamScene : GlScene {
         GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, prevViewport, 0)
         GLES20.glDisable(GLES20.GL_BLEND)
 
-        runSim(dt, timeSec, bands, burst)
-        runWarp(dt, timeSec, bands[0])
+        runSim(dt, timeSec, audio.low, audio.high, burst)
+        runWarp(dt, timeSec, audio.low)
         stampParticles(env)
         stampRibbon(pcm, timeSec)
         cvsRead = 1 - cvsRead
@@ -262,7 +260,7 @@ class SlipstreamScene : GlScene {
 
     private var palMix = 0f
 
-    private fun runSim(dt: Float, timeSec: Float, bands: FloatArray, burst: Float) {
+    private fun runSim(dt: Float, timeSec: Float, bass: Float, treble: Float, burst: Float) {
         val write = 1 - simRead
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, simFbo[write])
         GLES20.glViewport(0, 0, STATE_DIM, STATE_DIM)
@@ -270,8 +268,8 @@ class SlipstreamScene : GlScene {
         bindTex(0, simTex[simRead]); GLES20.glUniform1i(sState, 0)
         GLES20.glUniform1f(sDt, dt)
         GLES20.glUniform1f(sTime, timeSec)
-        GLES20.glUniform1f(sBass, bands[0])
-        GLES20.glUniform1f(sTreble, bands[2])
+        GLES20.glUniform1f(sBass, bass)
+        GLES20.glUniform1f(sTreble, treble)
         GLES20.glUniform1f(sBurst, burst)
         GLES20.glUniform1f(sImplode, implode)
         drawQuad()

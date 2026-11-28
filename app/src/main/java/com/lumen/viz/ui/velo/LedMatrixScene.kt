@@ -60,6 +60,7 @@ class LedMatrixScene : GlScene {
             uniform vec2  u_resolution;
             uniform float u_time;
             uniform float u_dim;
+            uniform float u_pcmTransient;
             uniform sampler2D u_spectrum;     // COLS x 2 : row0 bar, row1 peak
             out vec4 fragColor;
 
@@ -129,7 +130,9 @@ class LedMatrixScene : GlScene {
                 // Peak cap: gently distinct — a paler, slightly hotter shade of the
                 // bar's own colour. Kept modest so the channels don't all clamp past
                 // 1.0 and wash the cap out to flat white.
-                col = mix(col, mix(zone, PEAK_TINT, 0.25) * 1.7, isPeak);
+                float capWhiteness = 0.25 + u_pcmTransient * 0.35;
+                float capGain = 1.7 + u_pcmTransient * 0.45;
+                col = mix(col, mix(zone, PEAK_TINT, capWhiteness) * capGain, isPeak);
 
                 fragColor = vec4(col * shape * u_dim, 1.0);
             }
@@ -157,6 +160,7 @@ class LedMatrixScene : GlScene {
     private var uResolution = 0
     private var uTime = 0
     private var uDim = 0
+    private var uPcmTransient = 0
     private var uSpectrum = 0
 
     private var specTex = 0
@@ -169,6 +173,7 @@ class LedMatrixScene : GlScene {
         uResolution = GLES20.glGetUniformLocation(program, "u_resolution")
         uTime = GLES20.glGetUniformLocation(program, "u_time")
         uDim = GLES20.glGetUniformLocation(program, "u_dim")
+        uPcmTransient = GLES20.glGetUniformLocation(program, "u_pcmTransient")
         uSpectrum = GLES20.glGetUniformLocation(program, "u_spectrum")
 
         val tex = IntArray(1)
@@ -191,11 +196,11 @@ class LedMatrixScene : GlScene {
         this.height = height.toFloat()
     }
 
-    override fun draw(pcm: FloatArray, bands: FloatArray, spectrum: FloatArray, intensity: Float, timeSec: Float, dim: Float) {
+    override fun draw(audio: PresetAudioResponse, timeSec: Float, dim: Float) {
         val dt = if (lastTime < 0f) 0.016f else (timeSec - lastTime).coerceIn(0f, 0.1f)
         lastTime = timeSec
 
-        val loudest = updateBallistics(spectrum, dt)
+        val loudest = updateBallistics(requireNotNull(audio.spectrum), dt)
         updateIdle(loudest, dt)
         uploadLevels()
 
@@ -211,6 +216,7 @@ class LedMatrixScene : GlScene {
         GLES20.glUniform2f(uResolution, width, height)
         GLES20.glUniform1f(uTime, timeSec)
         GLES20.glUniform1f(uDim, dim * idleGlow)
+        GLES20.glUniform1f(uPcmTransient, audio.pcmTransient)
 
         GLES20.glEnableVertexAttribArray(aPos)
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, quad)

@@ -8,7 +8,8 @@ import android.opengl.GLES20
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import kotlin.math.sqrt
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.random.Random
 
 /**
@@ -60,6 +61,8 @@ class AudioWebScene : GlScene {
     private val pointBuffer: FloatBuffer = ByteBuffer
         .allocateDirect(POINTS_COUNT * 2 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
+    private val renderedPositions = FloatArray(POINTS_COUNT * 2)
+
     // Line buffer: worst case all points connected (too many),
     // but in practice we'll limit connections per point to keep it sane.
     private val lineBuffer: FloatBuffer = ByteBuffer
@@ -86,18 +89,21 @@ class AudioWebScene : GlScene {
         this.aspect = aspect
     }
 
-    override fun draw(pcm: FloatArray, bands: FloatArray, spectrum: FloatArray, intensity: Float, timeSec: Float, dim: Float) {
+    override fun draw(audio: PresetAudioResponse, timeSec: Float, dim: Float) {
         val dt = if (lastTime < 0f) 0.016f else (timeSec - lastTime).coerceIn(0f, 0.05f)
         lastTime = timeSec
 
-        val low = bands[0]
-        val mid = bands[1]
-        val high = bands[2]
+        val low = audio.low
+        val mid = audio.mid
+        val high = audio.high
+        val beat = audio.beat
+        val intensity = audio.intensity
+        val pcmTransient = audio.pcmTransient
 
         // Update points
         pointBuffer.clear()
-        for (p in points) {
-            val speedMult = 1.0f + low * 2.0f
+        for ((index, p) in points.withIndex()) {
+            val speedMult = 1.0f + low * 3.0f + intensity * 2.0f + beat * 2.0f + pcmTransient
             p.x += p.vx * dt * speedMult
             p.y += p.vy * dt * speedMult
 
@@ -108,7 +114,15 @@ class AudioWebScene : GlScene {
             p.x = p.x.coerceIn(-1f, 1f)
             p.y = p.y.coerceIn(-1f, 1f)
 
-            pointBuffer.put(p.x / aspect).put(p.y)
+            val phase = index * 2.3999631f
+            val x = (p.x + sin(timeSec * (2.0f + low * 3.0f) + phase) *
+                (0.008f + low * 0.055f + beat * 0.035f + pcmTransient * 0.025f)).coerceIn(-1f, 1f)
+            val y = (p.y + cos(timeSec * (1.5f + high * 3.0f) + phase) *
+                (0.008f + mid * 0.035f + high * 0.025f + intensity * 0.02f + pcmTransient * 0.02f))
+                .coerceIn(-1f, 1f)
+            renderedPositions[index * 2] = x
+            renderedPositions[index * 2 + 1] = y
+            pointBuffer.put(x / aspect).put(y)
         }
         pointBuffer.position(0)
 
@@ -117,12 +131,14 @@ class AudioWebScene : GlScene {
         var lineCount = 0
         for (i in 0 until POINTS_COUNT) {
             for (j in i + 1 until POINTS_COUNT) {
-                val dx = points[i].x - points[j].x
-                val dy = points[i].y - points[j].y
+                val iOffset = i * 2
+                val jOffset = j * 2
+                val dx = renderedPositions[iOffset] - renderedPositions[jOffset]
+                val dy = renderedPositions[iOffset + 1] - renderedPositions[jOffset + 1]
                 val distSq = dx * dx + dy * dy
                 if (distSq < MAX_DIST * MAX_DIST) {
-                    lineBuffer.put(points[i].x / aspect).put(points[i].y)
-                    lineBuffer.put(points[j].x / aspect).put(points[j].y)
+                    lineBuffer.put(renderedPositions[iOffset] / aspect).put(renderedPositions[iOffset + 1])
+                    lineBuffer.put(renderedPositions[jOffset] / aspect).put(renderedPositions[jOffset + 1])
                     lineCount++
                 }
             }
@@ -135,14 +151,25 @@ class AudioWebScene : GlScene {
         GLES20.glUniform1f(uDim, dim)
 
         // Draw lines
-        GLES20.glUniform3f(uColor, 0.2f + mid * 0.3f, 0.5f + mid * 0.5f, 0.8f + mid * 0.2f)
+        val lineEnergy = (mid * 0.7f + intensity * 0.7f + beat * 0.8f + pcmTransient * 0.35f)
+            .coerceIn(0f, 1.5f)
+        val lineGain = 0.45f + lineEnergy * 1.6f
+        GLES20.glUniform3f(
+            uColor,
+            (0.2f + mid * 0.3f) * lineGain,
+            (0.5f + mid * 0.5f) * lineGain,
+            (0.8f + mid * 0.2f) * lineGain,
+        )
         GLES20.glEnableVertexAttribArray(aPos)
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, lineBuffer)
         GLES20.glDrawArrays(GLES20.GL_LINES, 0, lineCount * 2)
 
         // Draw points
         GLES20.glUniform3f(uColor, 1.0f, 1.0f, 1.0f)
-        GLES20.glUniform1f(uPointSize, POINT_SIZE + high * 10.0f)
+        GLES20.glUniform1f(
+            uPointSize,
+            POINT_SIZE + high * 14.0f + intensity * 8.0f + beat * 10.0f + pcmTransient * 4.0f,
+        )
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, pointBuffer)
         GLES20.glDrawArrays(GLES20.GL_POINTS, 0, POINTS_COUNT)
 

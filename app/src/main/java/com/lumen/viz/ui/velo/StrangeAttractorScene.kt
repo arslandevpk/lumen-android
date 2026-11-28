@@ -216,11 +216,12 @@ class StrangeAttractorScene : GlScene {
         this.height = height.toFloat()
     }
 
-    override fun draw(pcm: FloatArray, bands: FloatArray, spectrum: FloatArray, intensity: Float, timeSec: Float, dim: Float) {
+    override fun draw(audio: PresetAudioResponse, timeSec: Float, dim: Float) {
         if (!supported) return
         val dt = if (lastTime < 0f) 0.016f else (timeSec - lastTime).coerceIn(0f, 0.05f)
         lastTime = timeSec
-        val low = bands[0]; val mid = bands[1]; val high = bands[2]
+        val low = audio.low; val mid = audio.mid; val high = audio.high
+        val pcmTransient = audio.pcmTransient
 
         // Bass surges the flow; smooth so it eases rather than snaps.
         speed += ((1f + low * 1.6f) - speed) * 0.15f
@@ -246,11 +247,14 @@ class StrangeAttractorScene : GlScene {
         GLES20.glUniform1f(urPitch, 0.42f + 0.14f * sin(timeSec * 0.09f))
         GLES20.glUniform1f(urScale, zoom)
         GLES20.glUniform1f(urAspect, aspect)
-        GLES20.glUniform1f(urPointSize, (height * 0.004f).coerceIn(1.5f, 6f) * (1f + low * 1.2f + high * 0.6f))
+        GLES20.glUniform1f(
+            urPointSize,
+            (height * 0.004f).coerceIn(1.5f, 6f) * (1f + low * 1.2f + high * 0.6f + pcmTransient * 0.35f),
+        )
         GLES20.glUniform1f(urTime, timeSec)
         GLES20.glUniform1f(urMid, mid)
         GLES20.glUniform1f(urDim, dim)
-        GLES20.glUniform1f(urEnv, BeatPulse.envelope)
+        GLES20.glUniform1f(urEnv, audio.beat)
 
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, ssbo)
         GLES20.glEnableVertexAttribArray(0)

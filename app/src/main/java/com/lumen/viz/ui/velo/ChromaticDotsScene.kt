@@ -77,7 +77,7 @@ class ChromaticDotsScene : GlScene {
         sizeScale = (height / 1080f).coerceIn(0.6f, 3f)
     }
 
-    override fun draw(pcm: FloatArray, bands: FloatArray, spectrum: FloatArray, intensity: Float, timeSec: Float, dim: Float) {
+    override fun draw(audio: PresetAudioResponse, timeSec: Float, dim: Float) {
         if (program == 0 || particleCount == 0) return
 
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -89,12 +89,11 @@ class ChromaticDotsScene : GlScene {
         GLES20.glUniform1f(uDim, dim)
         GLES20.glUniform1f(uSizeScale, sizeScale)
 
-        val beat = BeatPulse.envelope
-        val loudness = intensity
-
-        val bass = maxOf(0f, bands[0] - 0.15f) * 1.15f
-        val mid = maxOf(0f, bands[1] - 0.15f) * 1.15f
-        val high = maxOf(0f, bands[2] - 0.15f) * 1.15f
+        val beat = audio.beat
+        val loudness = audio.intensity
+        val bass = audio.low
+        val mid = audio.mid
+        val high = audio.high
 
         // Exponential smoothing for non-beat elements to prevent twitching
         smoothedBass += (bass - smoothedBass) * 0.15f
@@ -232,7 +231,7 @@ class ChromaticDotsScene : GlScene {
                 vec2 r = hash2(aSeed * 0.097) * 2.0 - 1.0;
 
                 // Organic breathing motion
-                vec2 pos = target + curl(target * 3.0 + u_time * speed) * 0.08 * (1.0 + energy);
+                vec2 pos = target + curl(target * 3.0 + u_time * speed + r * 2.0) * 0.08 * (1.0 + energy);
 
                 // Specific reactions per type
                 if (aType < 0.5) {

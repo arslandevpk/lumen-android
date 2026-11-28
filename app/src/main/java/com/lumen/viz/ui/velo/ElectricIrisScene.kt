@@ -36,6 +36,7 @@ class ElectricIrisScene : GlScene {
     private var uMid = 0
     private var uHigh = 0
     private var uEnv = 0
+    private var uPcmTransient = 0
     private var uPhase = 0
     private var uSpectrum = 0
 
@@ -57,6 +58,7 @@ class ElectricIrisScene : GlScene {
         uMid = GLES20.glGetUniformLocation(program, "u_mid")
         uHigh = GLES20.glGetUniformLocation(program, "u_high")
         uEnv = GLES20.glGetUniformLocation(program, "u_env")
+        uPcmTransient = GLES20.glGetUniformLocation(program, "u_pcmTransient")
         uPhase = GLES20.glGetUniformLocation(program, "u_phase")
         uSpectrum = GLES20.glGetUniformLocation(program, "u_spectrum")
 
@@ -80,22 +82,22 @@ class ElectricIrisScene : GlScene {
         this.height = height.toFloat()
     }
 
-    override fun draw(pcm: FloatArray, bands: FloatArray, spectrum: FloatArray, intensity: Float, timeSec: Float, dim: Float) {
+    override fun draw(audio: PresetAudioResponse, timeSec: Float, dim: Float) {
         if (program == 0) return
 
         upload.clear()
-        upload.put(spectrum)
+        upload.put(requireNotNull(audio.spectrum))
         upload.position(0)
 
-        val low = maxOf(0f, bands[0] - 0.1f) * 1.5f
-        val mid = maxOf(0f, bands[1] - 0.1f) * 1.5f
-        val high = maxOf(0f, bands[2] - 0.15f) * 1.5f
+        val low = audio.low
+        val mid = audio.mid
+        val high = audio.high
 
         smoothedLow += (low - smoothedLow) * 0.15f
         smoothedMid += (mid - smoothedMid) * 0.15f
         smoothedHigh += (high - smoothedHigh) * 0.2f
 
-        val env = BeatPulse.envelope
+        val env = audio.beat
         val phase = (timeSec * 0.1f) % 1f
 
         GLES20.glDisable(GLES20.GL_BLEND)
@@ -116,6 +118,7 @@ class ElectricIrisScene : GlScene {
         GLES20.glUniform1f(uMid, smoothedMid)
         GLES20.glUniform1f(uHigh, smoothedHigh)
         GLES20.glUniform1f(uEnv, env)
+        GLES20.glUniform1f(uPcmTransient, audio.pcmTransient)
         GLES20.glUniform1f(uPhase, phase)
 
         GLES20.glEnableVertexAttribArray(aPos)
@@ -141,6 +144,7 @@ class ElectricIrisScene : GlScene {
             uniform float u_mid;
             uniform float u_high;
             uniform float u_env;
+            uniform float u_pcmTransient;
             uniform float u_phase;
             uniform sampler2D u_spectrum;
 
@@ -225,7 +229,7 @@ class ElectricIrisScene : GlScene {
                 float spec = texture(u_spectrum, vec2(aMir, 0.5)).r;
 
                 // Audio Reactivity Math
-                float pupilRadius = 0.35 + u_low * 0.2 + spec * 0.2;
+                float pupilRadius = 0.35 + u_low * 0.2 + spec * 0.2 + u_pcmTransient * 0.025;
                 float audioChurn = u_mid * 2.0;
 
                 for (int i = 0; i < 10; i++) {
@@ -273,7 +277,7 @@ class ElectricIrisScene : GlScene {
                 float lightningSDF = abs(distToPupil - crackle);
 
                 float spark = 0.005 / max(lightningSDF, 0.001);
-                float strikePower = u_high * 1.5 + u_env + spec * 2.0;
+                float strikePower = u_high * 1.5 + u_env + spec * 2.0 + u_pcmTransient * 0.8;
                 float strikeMask = smoothstep(0.4, 0.0, distToPupil);
 
                 vec3 lightningColor = vec3(0.6, 0.9, 1.0) * spark * strikePower * strikeMask;

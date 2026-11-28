@@ -33,7 +33,7 @@ jobs:
       - store_artifacts:
           path: app/build/outputs/apk/debug/app-debug.apk
 
-  milkdrop-runtime:
+  Runtime-Implementations-Tests:
     machine:
       image: android:default
     resource_class: large
@@ -47,6 +47,11 @@ jobs:
               "ndk;27.2.12479018" "cmake;3.22.1" "emulator" "system-images;android-35;google_apis;x86_64"
             curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle-8.9.zip
             unzip -q /tmp/gradle-8.9.zip -d /tmp
+      - run:
+          name: Install PDF report dependency
+          command: |
+            python3 -m venv /tmp/lumen-report-venv
+            /tmp/lumen-report-venv/bin/pip install reportlab==4.4.10
       - run:
           name: Start Android emulator
           background: true
@@ -64,16 +69,37 @@ jobs:
       - run:
           name: Launch Reflections and capture diagnostics
           command: python3 .circleci/milkdrop-runtime.py
+      - run:
+          name: Run Velo audio routing instrumentation test
+          command: |
+            set -o pipefail
+            timeout 180 adb wait-for-device
+            timeout 180 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+            /tmp/gradle-8.9/bin/gradle --no-daemon -PlumenAbi=x86_64 \
+              :app:connectedDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.class=com.lumen.viz.ui.velo.VeloAudioRoutingTest \
+              2>&1 | tee /tmp/lumen-runtime/velo-audio-routing-gradle.log
+      - store_test_results:
+          path: app/build/outputs/androidTest-results/connected
+      - run:
+          name: Generate Velo audio routing PDF report
+          when: always
+          command: |
+            /tmp/lumen-report-venv/bin/python .circleci/velo-audio-routing-report.py \
+              app/build/outputs/androidTest-results/connected \
+              /tmp/lumen-runtime/velo-audio-routing-test-report.pdf \
+              /tmp/lumen-runtime/velo-audio-routing-gradle.log
       - store_artifacts:
           path: /tmp/lumen-runtime
 
 workflows:
   lumen:
+    when: pipeline.git.branch == "copilot/lumen-additions"
     jobs:
       - build-android
-  milkdrop-diagnostics:
-    jobs:
-      - milkdrop-runtime:
+      - Runtime-Implementations-Tests:
+          requires:
+            - build-android
           filters:
             branches:
               only:

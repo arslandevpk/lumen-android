@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.util.Log
+import com.lumen.viz.BuildConfig
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
@@ -31,9 +32,12 @@ import com.lumen.viz.ui.velo.ElectricIrisScene
 import com.lumen.viz.ui.velo.IntroLogoScene
 import com.lumen.viz.ui.velo.LedMatrixScene
 import com.lumen.viz.ui.velo.OdysseyScene
+import com.lumen.viz.ui.velo.PcmTransient
 import kotlin.math.exp
 import kotlin.math.sin
 import com.lumen.viz.ui.velo.PostProcessor
+import com.lumen.viz.ui.velo.VeloAudioRouting
+import com.lumen.viz.ui.velo.VeloRenderMetrics
 import com.lumen.viz.ui.velo.SlipstreamScene
 import com.lumen.viz.ui.velo.StarscapeScene
 import com.lumen.viz.ui.velo.StrangeAttractorScene
@@ -116,11 +120,7 @@ private class VeloParticleView(
             }
         }
         val bars = frame?.bars ?: EMPTY_BANDS
-        val bands = FloatArray(3)
-        for (i in bars.indices) {
-            val group = i * bands.size / bars.size
-            bands[group] = maxOf(bands[group], bars[i])
-        }
+        val bands = VeloAudioRouting.groupBands(bars)
         val pcm = if (mode?.usesVeloRenderer == true) {
             val audio = frame?.milkdropAudio
             when {
@@ -187,6 +187,8 @@ private class VeloParticleView(
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             startMs = null
             reportedFrame = false
+            PcmTransient.reset()
+            if (BuildConfig.DEBUG) mode?.takeIf { it.usesVeloRenderer }?.let(VeloRenderMetrics::begin)
             renderSafely {
                 if (introScene != null) {
                     introScene.onCreated()
@@ -213,6 +215,11 @@ private class VeloParticleView(
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
             this.width = width.coerceAtLeast(1)
             this.height = height.coerceAtLeast(1)
+            if (BuildConfig.DEBUG) {
+                mode?.takeIf { it.usesVeloRenderer }?.let {
+                    VeloRenderMetrics.surfaceChanged(it, this.width, this.height)
+                }
+            }
             if (!ready) return
             renderSafely {
                 val aspect = this.width.toFloat() / this.height
@@ -239,10 +246,22 @@ private class VeloParticleView(
                     drawIntro(introScene, input.timeMs / 1000f)
                     if (postProcessor.isReady) postProcessor.present(1.5f, 1f, 0f, 1f, 1f, 1f, 1f)
                 } else {
+                    PcmTransient.update(input.pcm, timeSec)
                     if (mode?.usesVeloBeatPulse == true) {
                         BeatPulse.update(input.pcm, input.intensity, timeSec)
                     }
-                    scene.draw(input.pcm, input.bands, input.spectrum, input.intensity, timeSec, 1f)
+                    val sceneMode = checkNotNull(mode)
+                    val audio = VeloAudioRouting.forPreset(
+                        sceneMode,
+                        input.pcm,
+                        input.bands,
+                        input.spectrum,
+                        input.intensity,
+                        if (sceneMode.usesVeloBeatPulse) BeatPulse.envelope else 0f,
+                        if (sceneMode.usesVeloBeatPulse) BeatPulse.beatCount else 0,
+                        PcmTransient.envelope,
+                    )
+                    scene.draw(audio, timeSec, 1f)
                     if (postProcessor.isReady) {
                         val isVeloMode = mode?.usesVeloRenderer == true
                         val useBeatProfile = mode?.usesVeloBeatPulse == true
@@ -270,6 +289,9 @@ private class VeloParticleView(
                     check(error == GLES20.GL_NO_ERROR) { "OpenGL error 0x${error.toString(16)}" }
                     reportedFrame = true
                     Log.i("LumenParticles", "$label rendered its first frame")
+                }
+                if (BuildConfig.DEBUG) {
+                    mode?.takeIf { it.usesVeloRenderer }?.let { VeloRenderMetrics.rendered(it) }
                 }
             }
         }

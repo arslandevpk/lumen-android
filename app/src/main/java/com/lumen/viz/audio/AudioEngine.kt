@@ -14,11 +14,8 @@ import android.net.Uri
 import android.util.Log
 import com.lumen.viz.model.AudioSource
 import kotlin.math.abs
-import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 data class MilkdropAudio(
@@ -58,8 +55,7 @@ class AudioEngine(private val context: Context) {
     private val latestLeft = FloatArray(MAX_FFT)
     private val latestRight = FloatArray(MAX_FFT)
     private var latestSampleCount = 0
-    private val smooth = FloatArray(BARS)
-    private val smoothSpectrum = FloatArray(128)
+    private val audioFeatures = AudioFeatureAnalyzer()
     private var lastInternalFrameDiagMs = 0L
     private var lastFrameMs: Long? = null
     private var elapsedMs = 1000f / 90f
@@ -90,8 +86,7 @@ class AudioEngine(private val context: Context) {
     private fun startSource(src: AudioSource, fileUri: Uri?): String? {
         stop()
         source = src
-        smooth.fill(0f)
-        smoothSpectrum.fill(0f)
+        audioFeatures.reset()
         lastFrameMs = null
         return try {
             when (src) {
@@ -452,7 +447,7 @@ class AudioEngine(private val context: Context) {
         // Use one gain for both traces so stereo balance is preserved.
         val gain = if (peak > CAPTURE_SIGNAL_THRESHOLD) 0.5f / peak else 0f
         return Frame(
-            frequencyBands(magnitudes, sampleRate / fftLength, sensitivity),
+            audioFeatures.bands(magnitudes, sampleRate / fftLength, sensitivity, elapsedMs),
             centerWave(leftWave, gain),
             rightWave?.let { centerWave(it, gain) },
             effectiveFftSize = fftLength,
@@ -465,45 +460,8 @@ class AudioEngine(private val context: Context) {
                 }
                 MilkdropAudio(leftWindow, rightWindow, sampleRate)
             } else null,
-            spectrum = if (milkdrop) frequencySpectrum(magnitudes, sensitivity) else FloatArray(0),
+            spectrum = if (milkdrop) audioFeatures.spectrum(magnitudes, sensitivity, elapsedMs) else FloatArray(0),
         )
-    }
-
-    private fun frequencySpectrum(magnitudes: FloatArray, sensitivity: Float): FloatArray {
-        val gainDb = 20f * log10(sensitivity)
-        val frameElapsedMs = elapsedMs
-        return FloatArray(smoothSpectrum.size) { i ->
-            val bin = ((i + 1f) * magnitudes.size / (smoothSpectrum.size + 1f))
-                .toInt().coerceIn(1, magnitudes.lastIndex)
-            val db = 20f * log10(max(magnitudes[bin], 1e-9f))
-            val level = AudioResponse.level(db, gainDb)
-            val rate = AudioResponse.weight(frameElapsedMs, rising = level > smoothSpectrum[i])
-            smoothSpectrum[i] += (level - smoothSpectrum[i]) * rate
-            smoothSpectrum[i]
-        }
-    }
-
-    private fun frequencyBands(magnitudes: FloatArray, binHz: Float, sensitivity: Float): FloatArray {
-        // Give the same screen positions to the same frequencies at every FFT size.
-        val lowHz = 60f
-        val highHz = min(12_000f, binHz * magnitudes.size)
-        val logarithmicRange = highHz / lowHz
-        val gainDb = 20f * log10(sensitivity)
-        val attack = AudioResponse.weight(elapsedMs, rising = true)
-        val release = AudioResponse.weight(elapsedMs, rising = false)
-        return FloatArray(BARS) { i ->
-            val start = lowHz * logarithmicRange.pow(i.toFloat() / BARS) / binHz
-            val end = lowHz * logarithmicRange.pow((i + 1f) / BARS) / binHz
-            val lo = start.roundToInt().coerceIn(1, magnitudes.lastIndex)
-            val hi = end.roundToInt().coerceIn(lo + 1, magnitudes.size)
-            var peak = 0f
-            for (bin in lo until hi) peak = max(peak, magnitudes[bin])
-            val db = 20f * log10(max(peak, 1e-9f))
-            val response = AudioResponse.level(db, gainDb)
-            val rate = if (response > smooth[i]) attack else release
-            smooth[i] += (response - smooth[i]) * rate
-            smooth[i]
-        }
     }
 
     private fun sampleWave(samples: FloatArray): FloatArray =
