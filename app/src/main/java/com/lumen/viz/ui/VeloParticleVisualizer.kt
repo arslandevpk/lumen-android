@@ -23,6 +23,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
+import com.lumen.viz.audio.FilePlaybackSample
 import com.lumen.viz.audio.Frame
 import com.lumen.viz.model.VizMode
 import com.lumen.viz.ui.velo.BeatPulse
@@ -86,6 +87,8 @@ private class VeloParticleView(
         val pcm: FloatArray,
         val spectrum: FloatArray,
         val timeMs: Long,
+        val filePlaybackSample: FilePlaybackSample? = null,
+        val effectiveFftSize: Int? = null,
     )
 
     private val latest = AtomicReference(Input(FloatArray(3), 0f, EMPTY_PCM, EMPTY_SPECTRUM, 0L))
@@ -151,7 +154,10 @@ private class VeloParticleView(
                 bars[lower] + (bars[upper] - bars[lower]) * (position - lower)
             }
         }
-        latest.set(Input(bands, frame?.intensity ?: 0f, pcm, spectrum, timeMs))
+        latest.set(
+            Input(bands, frame?.intensity ?: 0f, pcm, spectrum, timeMs,
+                frame?.filePlaybackSample, frame?.effectiveFftSize),
+        )
         requestRender()
     }
 
@@ -283,15 +289,15 @@ private class VeloParticleView(
                             if (isVeloMode) VELO_MONO_TINT_B else 1f,
                         )
                     }
+                    if (BuildConfig.DEBUG) {
+                        VeloRenderMetrics.rendered(sceneMode, input.filePlaybackSample, input.effectiveFftSize, audio)
+                    }
                 }
                 if (!reportedFrame) {
                     val error = GLES20.glGetError()
                     check(error == GLES20.GL_NO_ERROR) { "OpenGL error 0x${error.toString(16)}" }
                     reportedFrame = true
                     Log.i("LumenParticles", "$label rendered its first frame")
-                }
-                if (BuildConfig.DEBUG) {
-                    mode?.takeIf { it.usesVeloRenderer }?.let { VeloRenderMetrics.rendered(it) }
                 }
             }
         }

@@ -12,6 +12,7 @@ import android.media.audiofx.Visualizer
 import android.media.projection.MediaProjection
 import android.net.Uri
 import android.util.Log
+import com.lumen.viz.BuildConfig
 import com.lumen.viz.model.AudioSource
 import kotlin.math.abs
 import kotlin.math.max
@@ -24,6 +25,13 @@ data class MilkdropAudio(
     val sampleRate: Float,
 )
 
+data class FilePlaybackSample(
+    val positionMs: Int,
+    val capturedAtNanos: Long,
+    val requestedFftSize: Int,
+    val sensitivity: Float,
+)
+
 data class Frame(
     val bars: FloatArray,
     val wave: FloatArray,
@@ -31,6 +39,7 @@ data class Frame(
     val effectiveFftSize: Int? = null,
     val milkdropAudio: MilkdropAudio? = null,
     val spectrum: FloatArray = FloatArray(0),
+    val filePlaybackSample: FilePlaybackSample? = null,
 ) {
     // The strongest smoothed band drives whole-frame motion in Pulse and Wave.
     val intensity: Float = bars.maxOrNull()?.coerceIn(0f, 1f) ?: 0f
@@ -413,7 +422,12 @@ class AudioEngine(private val context: Context) {
         val samples = FloatArray(effect.captureSize) { i ->
             ((fileWave[i].toInt() and 0xFF) - 128) / 128f
         }
-        return signalFrame(samples, null, effect.samplingRate / 1000f, sens, fftSize, milkdrop)
+        val requestedFftSize = fftSize
+        val sample = if (BuildConfig.DEBUG) player?.let {
+            FilePlaybackSample(it.currentPosition, System.nanoTime(), requestedFftSize, sens)
+        } else null
+        val frame = signalFrame(samples, null, effect.samplingRate / 1000f, sens, requestedFftSize, milkdrop)
+        return if (sample != null) frame.copy(filePlaybackSample = sample) else frame
     }
 
     private fun hasSignal(sample: Float): Boolean = abs(sample) > CAPTURE_SIGNAL_THRESHOLD

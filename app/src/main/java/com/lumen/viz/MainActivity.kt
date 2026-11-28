@@ -85,12 +85,16 @@ class MainActivity : ComponentActivity() {
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {}
-            stopInternalCapture()
-            fileUri = uri
-            fileName = displayName(uri)
-            selected = AudioSource.FILE
-            error = engine.start(AudioSource.FILE, uri)
+            openAudioFile(uri)
         }
+    }
+
+    internal fun openAudioFile(uri: Uri) {
+        stopInternalCapture()
+        fileUri = uri
+        fileName = if (uri.scheme == "file") uri.lastPathSegment ?: "Track" else displayName(uri)
+        selected = AudioSource.FILE
+        error = engine.start(AudioSource.FILE, uri)
     }
 
     private val captureDiagnosticsPicker = registerForActivityResult(

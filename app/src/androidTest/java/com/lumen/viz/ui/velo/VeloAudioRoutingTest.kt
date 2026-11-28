@@ -2,15 +2,12 @@ package com.lumen.viz.ui.velo
 
 import android.os.SystemClock
 import android.view.Display
-import androidx.compose.ui.test.click
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTouchInput
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Configurator
+import androidx.test.uiautomator.UiDevice
 import com.lumen.viz.DisplayModePolicy
 import com.lumen.viz.MainActivity
 import com.lumen.viz.audio.AudioFeatureAnalyzer
@@ -28,20 +25,34 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class VeloAudioRoutingTest {
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val activityRule = ActivityScenarioRule(MainActivity::class.java)
 
     @Test
-    fun allPresetsRouteAudioAndVerifyLiveDisplayPerformance() {
-        val modes = listOf(
-            VizMode.STARFIELD,
-            VizMode.SLIPSTREAM,
-            VizMode.ODYSSEY,
-            VizMode.ELECTRIC_IRIS,
-            VizMode.AUDIO_WEB,
-            VizMode.CHROMATIC_DOTS,
-            VizMode.STRANGE_ATTRACTOR,
-            VizMode.POCKET_LED,
-        )
+    fun starfieldRoutingAndDisplay() = verifyPreset(VizMode.STARFIELD)
+
+    @Test
+    fun slipstreamRoutingAndDisplay() = verifyPreset(VizMode.SLIPSTREAM)
+
+    @Test
+    fun odysseyRoutingAndDisplay() = verifyPreset(VizMode.ODYSSEY)
+
+    @Test
+    fun electricIrisRoutingAndDisplay() = verifyPreset(VizMode.ELECTRIC_IRIS)
+
+    @Test
+    fun audioWebRoutingAndDisplay() = verifyPreset(VizMode.AUDIO_WEB)
+
+    @Test
+    fun chromaticDotsRoutingAndDisplay() = verifyPreset(VizMode.CHROMATIC_DOTS)
+
+    @Test
+    fun strangeAttractorRoutingAndDisplay() = verifyPreset(VizMode.STRANGE_ATTRACTOR)
+
+    @Test
+    fun pocketLedRoutingAndDisplay() = verifyPreset(VizMode.POCKET_LED)
+
+    private fun verifyPreset(preset: VizMode) {
+        val modes = listOf(preset)
         val expectedPcmModes = setOf(VizMode.SLIPSTREAM)
         val expectedSpectrumModes = setOf(VizMode.ELECTRIC_IRIS, VizMode.POCKET_LED)
         val expectedIntensityModes = setOf(VizMode.STARFIELD, VizMode.AUDIO_WEB, VizMode.CHROMATIC_DOTS)
@@ -355,7 +366,29 @@ class VeloAudioRoutingTest {
         repeat(8) { PcmTransient.update(FloatArray(512), it * 0.016f) }
         verify(PcmTransient.envelope == 0f, "Silence generated a PCM transient")
 
-        verifyRealtimeDisplay(modes, results, errors)
+        logVeloCheck(preset, "Direct PCM assertions",
+            "Feed generated PCM directly into the production analyzer and preset routing.",
+            errors.isEmpty(), errors.joinToString("\n").take(2500).ifEmpty { "All direct PCM assertions passed." })
+        results.getValue(preset).forEachIndexed { index, measurement ->
+            logVeloCheck(preset, "Direct PCM measurement $index", "Measured analyzer or routing output.",
+                true, measurement)
+        }
+
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val configurator = Configurator.getInstance()
+        val originalIdleTimeout = configurator.waitForIdleTimeout
+        // Lumen renders continuously, so use bounded view polling instead of global UI idleness.
+        configurator.waitForIdleTimeout = 0L
+        try {
+            verifyRealtimeDisplay(device, modes, results, errors)
+            if (selectPreset(device, preset)) {
+                verifyLivePlayback(activityRule.scenario, device, preset, errors)
+            } else {
+                errors += "$preset: real-playback preset selection failed"
+            }
+        } finally {
+            configurator.waitForIdleTimeout = originalIdleTimeout
+        }
 
         println("Per-preset audio route results:")
         modes.forEach { mode -> println("$mode: ${results.getValue(mode).joinToString("; ")}") }
@@ -363,14 +396,15 @@ class VeloAudioRoutingTest {
     }
 
     private fun verifyRealtimeDisplay(
+        device: UiDevice,
         modes: List<VizMode>,
         results: Map<VizMode, MutableList<String>>,
         errors: MutableList<String>,
     ) {
         for (mode in modes) {
             var expectedMode: Display.Mode? = null
-            composeRule.runOnUiThread {
-                val display = composeRule.activity.display
+            activityRule.scenario.onActivity { activity ->
+                val display = activity.display
                 if (display != null) {
                     expectedMode = DisplayModePolicy.select(
                         display.supportedModes,
@@ -386,22 +420,10 @@ class VeloAudioRoutingTest {
                 continue
             }
 
-            var selectorVisible = composeRule.onAllNodesWithText(mode.label).fetchSemanticsNodes().isNotEmpty()
-            var selectorAttempts = 0
-            while (!selectorVisible && selectorAttempts < 3) {
-                composeRule.onRoot().performTouchInput { click() }
-                val selectorDeadline = SystemClock.elapsedRealtime() + 1_000L
-                while (!selectorVisible && SystemClock.elapsedRealtime() < selectorDeadline) {
-                    Thread.sleep(POLL_INTERVAL_MS)
-                    selectorVisible = composeRule.onAllNodesWithText(mode.label).fetchSemanticsNodes().isNotEmpty()
-                }
-                selectorAttempts++
-            }
-            if (!selectorVisible) {
-                errors += "$mode: preset selector was not visible"
+            if (!selectPreset(device, mode)) {
+                errors += "$mode: could not select the preset in the mode row"
                 continue
             }
-            composeRule.onNodeWithText(mode.label).performScrollTo().performClick()
 
             val displayDeadline = SystemClock.elapsedRealtime() + DISPLAY_SWITCH_TIMEOUT_MS
             var displayState = readDisplayState()
@@ -448,6 +470,15 @@ class VeloAudioRoutingTest {
                 measuredFps >= expected.refreshRate.toDouble() * MIN_RENDER_RATE_RATIO &&
                 measuredFps <= expected.refreshRate.toDouble() * MAX_RENDER_RATE_RATIO
 
+            logVeloCheck(mode, "Resolution", "Compare the active display with the selected mode and check the actual GL surface.",
+                displayResolutionMatches && snapshot.width > 0 && snapshot.height > 0,
+                "display=${actual?.physicalWidth}x${actual?.physicalHeight}; expected=${expected.physicalWidth}x${expected.physicalHeight}; surface=${snapshot.width}x${snapshot.height}")
+            logVeloCheck(mode, "Refresh rate", "Verify the requested mode and the active emulator refresh rate.",
+                preferredModeMatches && actualRefreshMatches && actual?.modeId == expected.modeId,
+                "active=${actual?.refreshRate} Hz; expected=${expected.refreshRate} Hz")
+            logVeloCheck(mode, "Rendered FPS", "Measure real renderer timestamps and compare with the existing FPS bounds.",
+                fpsMeetsDisplayRate, "rendered=${measuredFps.toFloat().fmt()} FPS over $measuredSeconds seconds")
+
             if (!preferredModeMatches) {
                 errors += "$mode: preferred display mode $preferredModeId, expected ${expected.modeId}"
             }
@@ -471,12 +502,35 @@ class VeloAudioRoutingTest {
         }
     }
 
+    private fun selectPreset(device: UiDevice, mode: VizMode): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + SELECTOR_TIMEOUT_MS
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val chip = device.findObject(By.text(mode.label))
+            if (chip != null) {
+                val center = chip.visibleCenter
+                return device.click(center.x, center.y)
+            }
+
+            val visibleChip = VizMode.entries.firstNotNullOfOrNull { visibleMode ->
+                device.findObject(By.text(visibleMode.label))
+            }
+            if (visibleChip == null) {
+                device.click(device.displayWidth / 2, device.displayHeight / 2)
+            } else {
+                val y = visibleChip.visibleCenter.y
+                device.swipe(device.displayWidth * 85 / 100, y, device.displayWidth * 20 / 100, y, 24)
+            }
+            Thread.sleep(SELECTOR_SETTLE_MS)
+        }
+        return false
+    }
+
     private fun readDisplayState(): Pair<Int, Display.Mode?> {
         var preferredModeId = 0
         var actualMode: Display.Mode? = null
-        composeRule.runOnUiThread {
-            preferredModeId = composeRule.activity.window.attributes.preferredDisplayModeId
-            actualMode = composeRule.activity.display?.mode
+        activityRule.scenario.onActivity { activity ->
+            preferredModeId = activity.window.attributes.preferredDisplayModeId
+            actualMode = activity.display?.mode
         }
         return preferredModeId to actualMode
     }
@@ -513,6 +567,8 @@ class VeloAudioRoutingTest {
     private fun Float.fmt(): String = "%.2f".format(this)
 
     private companion object {
+        const val SELECTOR_TIMEOUT_MS = 10_000L
+        const val SELECTOR_SETTLE_MS = 400L
         const val METRICS_TIMEOUT_MS = 15_000L
         const val DISPLAY_SWITCH_TIMEOUT_MS = 5_000L
         const val POLL_INTERVAL_MS = 100L

@@ -43,6 +43,7 @@ jobs:
             set -o pipefail
             timeout 180 adb wait-for-device
             timeout 180 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+            adb shell wm size 1264x2780
             /tmp/gradle-8.9/bin/gradle --no-daemon -PlumenAbi=x86_64 \
               :app:connectedDebugAndroidTest \
               -Pandroid.testInstrumentationRunnerArguments.class=com.lumen.viz.ui.velo.VeloAudioRoutingTest \
@@ -53,6 +54,7 @@ jobs:
           name: Generate Velo audio routing PDF report
           when: always
           command: |
+            adb logcat -d -v raw -s VeloLiveChecks:I > /tmp/lumen-runtime/velo-live-checks.jsonl || true
             /tmp/lumen-report-venv/bin/python .circleci/velo-audio-routing-report.py \
               app/build/outputs/androidTest-results/connected \
               /tmp/lumen-runtime/velo-audio-routing-test-report.pdf \

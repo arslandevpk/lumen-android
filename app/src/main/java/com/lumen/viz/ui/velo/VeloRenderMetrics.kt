@@ -1,6 +1,14 @@
 package com.lumen.viz.ui.velo
 
+import com.lumen.viz.audio.FilePlaybackSample
 import com.lumen.viz.model.VizMode
+
+internal data class VeloPlaybackRender(
+    val capture: FilePlaybackSample,
+    val effectiveFftSize: Int?,
+    val audio: PresetAudioResponse,
+    val renderedAtNanos: Long,
+)
 
 internal data class VeloRenderSnapshot(
     val width: Int,
@@ -17,6 +25,7 @@ internal object VeloRenderMetrics {
         var frameCount: Long = 0,
         var firstFrameNanos: Long = 0,
         var lastFrameNanos: Long = 0,
+        var playback: VeloPlaybackRender? = null,
     )
 
     private val snapshots = mutableMapOf<VizMode, MutableSnapshot>()
@@ -34,12 +43,22 @@ internal object VeloRenderMetrics {
     }
 
     @Synchronized
-    fun rendered(mode: VizMode, frameTimeNanos: Long = System.nanoTime()) {
+    fun rendered(
+        mode: VizMode,
+        playback: FilePlaybackSample?,
+        effectiveFftSize: Int?,
+        audio: PresetAudioResponse,
+    ) {
+        val frameTimeNanos = System.nanoTime()
         val snapshot = snapshots.getOrPut(mode) { MutableSnapshot() }
         if (snapshot.frameCount == 0L) snapshot.firstFrameNanos = frameTimeNanos
         snapshot.lastFrameNanos = frameTimeNanos
         snapshot.frameCount++
+        snapshot.playback = playback?.let { VeloPlaybackRender(it, effectiveFftSize, audio, frameTimeNanos) }
     }
+
+    @Synchronized
+    fun playbackSnapshot(mode: VizMode): VeloPlaybackRender? = snapshots[mode]?.playback
 
     @Synchronized
     fun resetFrames(mode: VizMode) {

@@ -73,6 +73,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -413,7 +415,8 @@ fun VisualizerScreen(
                             },
                             valueRange = 0f..AudioResponse.STEPS.toFloat(),
                             steps = AudioResponse.STEPS - 1,
-                            modifier = Modifier.widthIn(min = 112.dp, max = 160.dp),
+                            modifier = Modifier.widthIn(min = 112.dp, max = 160.dp)
+                                .semantics { contentDescription = "Sensitivity" },
                             colors = SliderDefaults.colors(thumbColor = FG, activeTrackColor = ACCENT,
                                 inactiveTrackColor = FG.copy(alpha = 0.12f)),
                         )
@@ -453,6 +456,7 @@ fun VisualizerScreen(
                                 onFftSize(AudioEngine.FFT_OPTIONS[v.roundToInt().coerceIn(0, 2)])
                             },
                             valueRange = 0f..2f, steps = 1,
+                            modifier = Modifier.semantics { contentDescription = "FFT window" },
                             colors = SliderDefaults.colors(thumbColor = FG, activeTrackColor = ACCENT,
                                 inactiveTrackColor = FG.copy(alpha = 0.12f)),
                         )
