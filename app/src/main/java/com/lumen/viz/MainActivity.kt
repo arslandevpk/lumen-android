@@ -14,9 +14,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -27,6 +29,23 @@ import com.lumen.viz.audio.ProjectionService
 import com.lumen.viz.model.AudioSource
 import com.lumen.viz.ui.VisualizerScreen
 import java.io.IOException
+
+private val AmoledColors = darkColorScheme(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceVariant = Color.Black,
+    surfaceDim = Color.Black,
+    surfaceBright = Color.Black,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color.Black,
+    surfaceContainer = Color.Black,
+    surfaceContainerHigh = Color.Black,
+    surfaceContainerHighest = Color.Black,
+    surfaceTint = Color.Black,
+    onBackground = Color.White,
+    onSurface = Color.White,
+    onSurfaceVariant = Color.White,
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -139,7 +158,7 @@ class MainActivity : ComponentActivity() {
         }
         engine.setFftSize(fftSize)
         setContent {
-            MaterialTheme {
+            MaterialTheme(colorScheme = AmoledColors) {
                 VisualizerScreen(
                     engine = engine,
                     error = error,
@@ -277,6 +296,8 @@ class MainActivity : ComponentActivity() {
     private fun applyFullscreen() {
         WindowCompat.setDecorFitsSystemWindows(window, !fullscreen)
         val c = WindowInsetsControllerCompat(window, window.decorView)
+        c.isAppearanceLightStatusBars = false
+        c.isAppearanceLightNavigationBars = false
         c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (fullscreen) c.hide(WindowInsetsCompat.Type.systemBars())
         else c.show(WindowInsetsCompat.Type.systemBars())

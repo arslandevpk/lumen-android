@@ -2,7 +2,7 @@ package com.lumen.viz.ui.velo
 
 import com.lumen.viz.model.VizMode
 
-internal data class PresetAudioResponse(
+data class PresetAudioResponse(
     val low: Float = 0f,
     val mid: Float = 0f,
     val high: Float = 0f,

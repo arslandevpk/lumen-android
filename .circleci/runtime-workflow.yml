@@ -1,0 +1,67 @@
+version: "2.1"
+
+jobs:
+  Runtime-Implementations-Tests:
+    machine:
+      image: android:default
+    resource_class: large
+    steps:
+      - checkout
+      - run:
+          name: Install emulator and native build tools
+          command: |
+            sdkmanager --licenses < <(yes)
+            sdkmanager "platforms;android-35" "build-tools;34.0.0" \
+              "ndk;27.2.12479018" "cmake;3.22.1" "emulator" "system-images;android-35;google_apis;x86_64"
+            curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle-8.9.zip
+            unzip -q /tmp/gradle-8.9.zip -d /tmp
+      - run:
+          name: Install PDF report dependency
+          command: |
+            python3 -m venv /tmp/lumen-report-venv
+            /tmp/lumen-report-venv/bin/pip install reportlab==4.4.10
+      - run:
+          name: Start Android emulator
+          background: true
+          command: |
+            mkdir -p /tmp/lumen-runtime
+            echo no | avdmanager create avd --force --name lumen-ci --package "system-images;android-35;google_apis;x86_64"
+            emulator -avd lumen-ci -no-window -no-audio -no-snapshot -gpu swiftshader_indirect \
+              > /tmp/lumen-runtime/emulator.log 2>&1
+      - run:
+          name: Build emulator APK
+          command: /tmp/gradle-8.9/bin/gradle --no-daemon -PlumenAbi=x86_64 :app:assembleDebug
+      - run:
+          name: Verify emulator MilkDrop library in APK
+          command: unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -Fx lib/x86_64/liblumen_milkdrop.so
+      - run:
+          name: Launch Reflections and capture diagnostics
+          command: python3 .circleci/milkdrop-runtime.py
+      - run:
+          name: Run Velo audio routing instrumentation test
+          command: |
+            set -o pipefail
+            timeout 180 adb wait-for-device
+            timeout 180 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+            /tmp/gradle-8.9/bin/gradle --no-daemon -PlumenAbi=x86_64 \
+              :app:connectedDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.class=com.lumen.viz.ui.velo.VeloAudioRoutingTest \
+              2>&1 | tee /tmp/lumen-runtime/velo-audio-routing-gradle.log
+      - store_test_results:
+          path: app/build/outputs/androidTest-results/connected
+      - run:
+          name: Generate Velo audio routing PDF report
+          when: always
+          command: |
+            /tmp/lumen-report-venv/bin/python .circleci/velo-audio-routing-report.py \
+              app/build/outputs/androidTest-results/connected \
+              /tmp/lumen-runtime/velo-audio-routing-test-report.pdf \
+              /tmp/lumen-runtime/velo-audio-routing-gradle.log
+      - store_artifacts:
+          path: /tmp/lumen-runtime
+
+workflows:
+  runtime-implementation-tests:
+    when: pipeline.git.branch == "copilot/lumen-additions"
+    jobs:
+      - Runtime-Implementations-Tests

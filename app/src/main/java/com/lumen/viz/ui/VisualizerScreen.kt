@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,10 +21,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -82,8 +87,8 @@ import com.lumen.viz.model.VizTheme
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-private val BG = Color(0xFF000000)
-private val SURFACE = Color(0xFF0A0B0E)
+private val BG = Color.Black
+private val SURFACE = Color.Black
 private val FG = Color(0xFFFFFFFF)
 private val MUTED = Color(0xFF9AA0AA)
 private val SUBTLE = Color(0xFF6B717C)
@@ -224,6 +229,17 @@ fun VisualizerScreen(
             else -> VisualizerCanvas(frame, mode, theme, visualizerModifier)
         }
 
+        if (!fullscreen) {
+            Box(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars).background(BG),
+            )
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .windowInsetsBottomHeight(WindowInsets.navigationBars).background(BG),
+            )
+        }
+
         AnimatedVisibility(
             visible = showChrome && !intro,
             modifier = Modifier.align(Alignment.TopStart),
@@ -254,11 +270,10 @@ fun VisualizerScreen(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, BG.copy(alpha = 0.9f))))
                     .navigationBarsPadding()
                     .padding(top = 48.dp, start = 12.dp, end = 12.dp, bottom = 12.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .background(SURFACE.copy(alpha = 0.94f))
+                    .background(SURFACE)
                     .border(1.dp, BORDER, RoundedCornerShape(28.dp))
                     .pointerInput(Unit) { detectTapGestures { } }
                     .padding(8.dp),
