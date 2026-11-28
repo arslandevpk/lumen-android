@@ -25,13 +25,18 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.lumen.viz.audio.Frame
 import com.lumen.viz.model.VizMode
 import com.lumen.viz.ui.velo.BeatPulse
+import com.lumen.viz.ui.velo.AudioWebScene
+import com.lumen.viz.ui.velo.ChromaticDotsScene
+import com.lumen.viz.ui.velo.ElectricIrisScene
 import com.lumen.viz.ui.velo.IntroLogoScene
+import com.lumen.viz.ui.velo.LedMatrixScene
 import com.lumen.viz.ui.velo.OdysseyScene
 import kotlin.math.exp
 import kotlin.math.sin
 import com.lumen.viz.ui.velo.PostProcessor
 import com.lumen.viz.ui.velo.SlipstreamScene
 import com.lumen.viz.ui.velo.StarscapeScene
+import com.lumen.viz.ui.velo.StrangeAttractorScene
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -58,6 +63,7 @@ internal fun VeloParticleSurface(mode: VizMode?, frame: Frame?, frameTimeMs: Lon
 
 private val EMPTY_BANDS = FloatArray(0)
 private val EMPTY_PCM = FloatArray(256)
+private val EMPTY_SPECTRUM = FloatArray(128)
 private const val INTRO_FPS = 90f
 private const val INTRO_FRAME_NS = 1_000_000_000L / 90
 private const val VELO_MONO_SATURATION = 0f
@@ -74,10 +80,11 @@ private class VeloParticleView(
         val bands: FloatArray,
         val intensity: Float,
         val pcm: FloatArray,
+        val spectrum: FloatArray,
         val timeMs: Long,
     )
 
-    private val latest = AtomicReference(Input(FloatArray(3), 0f, EMPTY_PCM, 0L))
+    private val latest = AtomicReference(Input(FloatArray(3), 0f, EMPTY_PCM, EMPTY_SPECTRUM, 0L))
     private var owner: LifecycleOwner? = null
     private var nextIntroFrameNs = 0L
 
@@ -92,8 +99,7 @@ private class VeloParticleView(
         if (holder.surface.isValid) {
             val requestedRate = when (mode) {
                 null -> INTRO_FPS
-                VizMode.SLIPSTREAM, VizMode.ODYSSEY -> 120f
-                else -> return
+                else -> if (mode.usesVeloRenderer) 120f else return
             }
             holder.surface.setFrameRate(requestedRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
         }
@@ -115,7 +121,7 @@ private class VeloParticleView(
             val group = i * bands.size / bars.size
             bands[group] = maxOf(bands[group], bars[i])
         }
-        val pcm = if (mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY) {
+        val pcm = if (mode?.usesVeloRenderer == true) {
             val audio = frame?.milkdropAudio
             when {
                 audio != null && audio.left.isNotEmpty() -> {
@@ -132,7 +138,20 @@ private class VeloParticleView(
         } else {
             EMPTY_PCM
         }
-        latest.set(Input(bands, frame?.intensity ?: 0f, pcm, timeMs))
+        val sourceSpectrum = frame?.spectrum
+        val spectrum = if (sourceSpectrum?.size == 128) {
+            sourceSpectrum
+        } else if (bars.isEmpty()) {
+            EMPTY_SPECTRUM
+        } else {
+            FloatArray(128) { i ->
+                val position = i * (bars.lastIndex.toFloat() / 127f)
+                val lower = position.toInt()
+                val upper = (lower + 1).coerceAtMost(bars.lastIndex)
+                bars[lower] + (bars[upper] - bars[lower]) * (position - lower)
+            }
+        }
+        latest.set(Input(bands, frame?.intensity ?: 0f, pcm, spectrum, timeMs))
         requestRender()
     }
 
@@ -172,11 +191,16 @@ private class VeloParticleView(
                 if (introScene != null) {
                     introScene.onCreated()
                 } else {
-                    if (mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY) BeatPulse.reset()
+                    if (mode?.usesVeloBeatPulse == true) BeatPulse.reset()
                     scene = when (mode) {
                         VizMode.STARFIELD -> StarscapeScene()
                         VizMode.SLIPSTREAM -> SlipstreamScene()
                         VizMode.ODYSSEY -> OdysseyScene()
+                        VizMode.ELECTRIC_IRIS -> ElectricIrisScene()
+                        VizMode.AUDIO_WEB -> AudioWebScene()
+                        VizMode.CHROMATIC_DOTS -> ChromaticDotsScene()
+                        VizMode.STRANGE_ATTRACTOR -> StrangeAttractorScene()
+                        VizMode.POCKET_LED -> LedMatrixScene()
                         else -> error("Unsupported Velo scene mode: $mode")
                     }
                     scene.onCreated()
@@ -215,26 +239,29 @@ private class VeloParticleView(
                     drawIntro(introScene, input.timeMs / 1000f)
                     if (postProcessor.isReady) postProcessor.present(1.5f, 1f, 0f, 1f, 1f, 1f, 1f)
                 } else {
-                    if (mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY) {
+                    if (mode?.usesVeloBeatPulse == true) {
                         BeatPulse.update(input.pcm, input.intensity, timeSec)
                     }
-                    scene.draw(input.pcm, input.bands, input.intensity, timeSec, 1f)
+                    scene.draw(input.pcm, input.bands, input.spectrum, input.intensity, timeSec, 1f)
                     if (postProcessor.isReady) {
-                        val useVeloProfile = mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY
-                        val punch = if (useVeloProfile) BeatPulse.envelope else 0f
-                        val bloomIntensity = if (useVeloProfile) {
+                        val isVeloMode = mode?.usesVeloRenderer == true
+                        val useBeatProfile = mode?.usesVeloBeatPulse == true
+                        val punch = if (useBeatProfile) BeatPulse.envelope else 0f
+                        val bloomIntensity = if (isVeloMode && useBeatProfile) {
                             1f + punch * 2.2f
+                        } else if (isVeloMode) {
+                            1f + input.intensity * 1.8f
                         } else {
                             1.30f + 1.05f * input.intensity
                         }
                         postProcessor.present(
                             bloomIntensity,
-                            if (useVeloProfile) 1f + punch * 0.35f else 1.04f + 0.14f * input.intensity,
+                            if (isVeloMode && useBeatProfile) 1f + punch * 0.35f else 1.04f + 0.14f * input.intensity,
                             0f,
-                            if (useVeloProfile) VELO_MONO_SATURATION else 1.10f,
-                            if (useVeloProfile) VELO_MONO_TINT_R else 1f,
-                            if (useVeloProfile) VELO_MONO_TINT_G else 1f,
-                            if (useVeloProfile) VELO_MONO_TINT_B else 1f,
+                            if (isVeloMode) VELO_MONO_SATURATION else 1.10f,
+                            if (isVeloMode) VELO_MONO_TINT_R else 1f,
+                            if (isVeloMode) VELO_MONO_TINT_G else 1f,
+                            if (isVeloMode) VELO_MONO_TINT_B else 1f,
                         )
                     }
                 }

@@ -43,7 +43,9 @@ fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Mod
             VizMode.RIBBON -> drawStereoRibbon(frame, theme)
             VizMode.PRISM -> drawPrism(frame, theme)
             VizMode.STARFIELD, VizMode.REFLECTIONS,
-            VizMode.SLIPSTREAM, VizMode.ODYSSEY -> Unit
+            VizMode.SLIPSTREAM, VizMode.ODYSSEY,
+            VizMode.ELECTRIC_IRIS, VizMode.AUDIO_WEB, VizMode.CHROMATIC_DOTS,
+            VizMode.STRANGE_ATTRACTOR, VizMode.POCKET_LED -> Unit
         }
     }
 }

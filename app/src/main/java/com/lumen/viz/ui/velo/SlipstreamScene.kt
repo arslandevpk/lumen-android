@@ -215,7 +215,10 @@ class SlipstreamScene : GlScene {
         }
     }
 
-    override fun draw(pcm: FloatArray, bands: FloatArray, intensity: Float, timeSec: Float, dim: Float) {
+    override fun draw(
+        pcm: FloatArray, bands: FloatArray, spectrum: FloatArray,
+        intensity: Float, timeSec: Float, dim: Float,
+    ) {
         if (broken || surfaceW == 0) return
         if (lastT < 0f) lastT = timeSec
         val dt = (timeSec - lastT).coerceIn(0f, 0.1f)

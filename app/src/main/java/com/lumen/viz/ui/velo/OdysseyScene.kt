@@ -86,7 +86,10 @@ class OdysseyScene : GlScene {
         movements.forEach { it.onResize(width, height, aspect) }
     }
 
-    override fun draw(pcm: FloatArray, bands: FloatArray, intensity: Float, timeSec: Float, dim: Float) {
+    override fun draw(
+        pcm: FloatArray, bands: FloatArray, spectrum: FloatArray,
+        intensity: Float, timeSec: Float, dim: Float,
+    ) {
         val dt = if (lastTime < 0f) 0.016f else (timeSec - lastTime).coerceIn(0f, 0.05f)
         lastTime = timeSec
 

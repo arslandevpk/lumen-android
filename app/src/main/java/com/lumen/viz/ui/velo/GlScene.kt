@@ -22,12 +22,20 @@ interface GlScene {
     /**
      * Draw one frame.
      * @param pcm latest mono PCM window for waveform-driven scenes
-     * @param intensity shared Lumen response from the strongest smoothed band
      * @param bands   [low, mid, high] FFT energies, each 0..1
+     * @param spectrum sensitivity-scaled 128-bin FFT spectrum
+     * @param intensity shared Lumen response from the strongest smoothed band
      * @param timeSec elapsed seconds since start (for animation)
      * @param dim     global brightness 0..1 (transition fade)
      */
-    fun draw(pcm: FloatArray, bands: FloatArray, intensity: Float, timeSec: Float, dim: Float)
+    fun draw(
+        pcm: FloatArray,
+        bands: FloatArray,
+        spectrum: FloatArray,
+        intensity: Float,
+        timeSec: Float,
+        dim: Float,
+    )
 
     /**
      * Called once when the renderer transitions away from this scene. Scenes

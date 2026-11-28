@@ -154,7 +154,7 @@ fun VisualizerScreen(
             fullscreenToolbar = false
         }
     }
-    val lockVeloRefreshRate = mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY
+    val lockVeloRefreshRate = mode.usesVeloRenderer
     val displayRate = when {
         lockVeloRefreshRate -> 120f
         !intro && mode == VizMode.REFLECTIONS -> 120f
@@ -181,8 +181,7 @@ fun VisualizerScreen(
                     frameMs,
                     sensNow,
                     modeNow == VizMode.REFLECTIONS ||
-                        modeNow == VizMode.SLIPSTREAM ||
-                        modeNow == VizMode.ODYSSEY,
+                        modeNow.usesVeloRenderer,
                 )
                 playing = engine.isPlaying()
                 val (p, d) = engine.position()
@@ -219,9 +218,7 @@ fun VisualizerScreen(
         when {
             intro -> LumenIntro(introElapsedMs, Modifier.fillMaxSize())
             mode == VizMode.REFLECTIONS -> MilkdropVisualizer(frame.milkdropAudio, visualizerModifier)
-            mode == VizMode.STARFIELD ||
-                mode == VizMode.SLIPSTREAM || mode == VizMode.ODYSSEY ->
-                VeloParticleVisualizer(mode, frame, frameTimeMs, visualizerModifier)
+            mode.usesVeloRenderer -> VeloParticleVisualizer(mode, frame, frameTimeMs, visualizerModifier)
             else -> VisualizerCanvas(frame, mode, theme, visualizerModifier)
         }
 
@@ -493,6 +490,11 @@ private fun modeIcon(m: VizMode): ImageVector = when (m) {
     VizMode.REFLECTIONS -> Icons.Filled.GraphicEq
     VizMode.SLIPSTREAM -> Icons.Filled.Waves
     VizMode.ODYSSEY -> Icons.Filled.Sensors
+    VizMode.ELECTRIC_IRIS -> Icons.Filled.Sensors
+    VizMode.AUDIO_WEB -> Icons.Filled.Waves
+    VizMode.CHROMATIC_DOTS -> Icons.Filled.GridOn
+    VizMode.STRANGE_ATTRACTOR -> Icons.Filled.RadioButtonChecked
+    VizMode.POCKET_LED -> Icons.Filled.GridOn
 }
 
 private fun fmt(ms: Int): String {

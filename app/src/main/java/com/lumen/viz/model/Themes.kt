@@ -32,7 +32,23 @@ enum class VizMode(val label: String) {
     BARS("Bars"), ORBIT("Orbit"), PULSE("Pulse"), WAVE("Wave"),
     MIRROR("Mirror"), DOTS("Dots"), RIBBON("Stereo Ribbon"), PRISM("Prism"),
     STARFIELD("Starfield"), REFLECTIONS("Reflections"),
-    SLIPSTREAM("Slipstream"), ODYSSEY("Odyssey")
+    SLIPSTREAM("Slipstream"), ODYSSEY("Odyssey"),
+    ELECTRIC_IRIS("Electric Iris"), AUDIO_WEB("Audio Web"),
+    CHROMATIC_DOTS("Chromatic Dots"), STRANGE_ATTRACTOR("Strange Attractor"),
+    POCKET_LED("Pocket LED");
+
+    val usesVeloRenderer: Boolean
+        get() = when (this) {
+            STARFIELD, SLIPSTREAM, ODYSSEY, ELECTRIC_IRIS, AUDIO_WEB,
+            CHROMATIC_DOTS, STRANGE_ATTRACTOR, POCKET_LED -> true
+            else -> false
+        }
+
+    val usesVeloBeatPulse: Boolean
+        get() = when (this) {
+            SLIPSTREAM, ODYSSEY, ELECTRIC_IRIS, AUDIO_WEB, CHROMATIC_DOTS, STRANGE_ATTRACTOR -> true
+            else -> false
+        }
 }
 
 enum class AudioSource { DEMO, MIC, FILE, INTERNAL }

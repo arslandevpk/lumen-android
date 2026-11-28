@@ -33,6 +33,7 @@ data class Frame(
     val rightWave: FloatArray? = null,
     val effectiveFftSize: Int? = null,
     val milkdropAudio: MilkdropAudio? = null,
+    val spectrum: FloatArray = FloatArray(0),
 ) {
     // The strongest smoothed band drives whole-frame motion in Pulse and Wave.
     val intensity: Float = bars.maxOrNull()?.coerceIn(0f, 1f) ?: 0f
@@ -58,6 +59,7 @@ class AudioEngine(private val context: Context) {
     private val latestRight = FloatArray(MAX_FFT)
     private var latestSampleCount = 0
     private val smooth = FloatArray(BARS)
+    private val smoothSpectrum = FloatArray(128)
     private var lastFrameMs: Long? = null
     private var elapsedMs = 1000f / 90f
     @Volatile private var running = false
@@ -88,6 +90,7 @@ class AudioEngine(private val context: Context) {
         stop()
         source = src
         smooth.fill(0f)
+        smoothSpectrum.fill(0f)
         lastFrameMs = null
         return try {
             when (src) {
@@ -404,7 +407,22 @@ class AudioEngine(private val context: Context) {
                 }
                 MilkdropAudio(leftWindow, rightWindow, sampleRate)
             } else null,
+            spectrum = if (milkdrop) frequencySpectrum(magnitudes, sensitivity) else FloatArray(0),
         )
+    }
+
+    private fun frequencySpectrum(magnitudes: FloatArray, sensitivity: Float): FloatArray {
+        val gainDb = 20f * log10(sensitivity)
+        val frameElapsedMs = elapsedMs
+        return FloatArray(smoothSpectrum.size) { i ->
+            val bin = ((i + 1f) * magnitudes.size / (smoothSpectrum.size + 1f))
+                .toInt().coerceIn(1, magnitudes.lastIndex)
+            val db = 20f * log10(max(magnitudes[bin], 1e-9f))
+            val level = AudioResponse.level(db, gainDb)
+            val rate = AudioResponse.weight(frameElapsedMs, rising = level > smoothSpectrum[i])
+            smoothSpectrum[i] += (level - smoothSpectrum[i]) * rate
+            smoothSpectrum[i]
+        }
     }
 
     private fun frequencyBands(magnitudes: FloatArray, binHz: Float, sensitivity: Float): FloatArray {
