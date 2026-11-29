@@ -43,7 +43,7 @@ fi
   "${adb_phone[@]}" install -r "$app_apk"
   "${adb_phone[@]}" install -r "$test_apk"
 } > >(tee "$output/phone-run.log") 2>&1
-start=$("${adb_phone[@]}" shell date '+%m-%d %H:%M:%S.000' | tr -d '\r')
+start=$("${adb_phone[@]}" shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')
 set +e
 "${adb_phone[@]}" shell am instrument -w -r \
   -e class com.lumen.viz.ui.velo.VeloAudioRoutingTest \
