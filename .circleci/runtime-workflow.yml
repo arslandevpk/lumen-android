@@ -1,6 +1,9 @@
 version: "2.1"
 
 parameters:
+  phone-runner:
+    type: string
+    default: ""
   phone-test-job:
     type: string
     default: ""
