@@ -32,7 +32,16 @@ internal fun verifyLivePlayback(
 ) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val context = instrumentation.targetContext
-    instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+    val microphone = Manifest.permission.RECORD_AUDIO
+    val granted = android.content.pm.PackageManager.PERMISSION_GRANTED
+    if (context.checkSelfPermission(microphone) != granted) {
+        try {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, microphone)
+        } catch (error: SecurityException) {
+            throw AssertionError("Allow microphone access for Lumen in Android Settings before running the phone tests.", error)
+        }
+        check(context.checkSelfPermission(microphone) == granted) { "Lumen microphone permission was not granted." }
+    }
     val steady = File(context.cacheDir, "velo-steady.wav")
     val burst = File(context.cacheDir, "velo-burst.wav")
     writeFixture(steady, 45, false)
