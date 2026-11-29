@@ -84,7 +84,8 @@ jobs:
           command: |
             mkdir -p /tmp/lumen-phone-results/report
             status=0
-            bash .circleci/run-velo-phone.sh \
+            LUMEN_PHONE_ADB_ENDPOINT="${LUMEN_PHONE_ADB_ENDPOINT:-192.168.8.50:37069}" \
+              bash .circleci/run-velo-phone.sh \
               /tmp/lumen-build/app-debug.apk /tmp/lumen-build/app-debug-androidTest.apk \
               "$CIRCLE_SHA1" /tmp/lumen-phone-results/report || status=$?
             printf '%s\n' "$status" > /tmp/lumen-phone-results/report/exit-status
