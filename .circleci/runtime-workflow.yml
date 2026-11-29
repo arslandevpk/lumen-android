@@ -1,5 +1,10 @@
 version: "2.1"
 
+parameters:
+  phone-test-job:
+    type: string
+    default: ""
+
 jobs:
   Runtime-Implementations-Tests:
     machine:
@@ -52,13 +57,32 @@ jobs:
           path: app/build/outputs/androidTest-results/connected
       - run:
           name: Generate Velo audio routing PDF report
+          environment:
+            PHONE_TEST_JOB: << pipeline.parameters.phone-test-job >>
+            LUMEN_PROJECT_SLUG: circleci/076c4487-3da8-430f-98d5-239e6381a239/679edbad-349c-49af-b85c-63d9f9f5e0e1
           when: always
           command: |
             adb logcat -d -v raw -s VeloLiveChecks:I > /tmp/lumen-runtime/velo-live-checks.jsonl || true
+            phone_args=()
+            phone_status=0
+            if [ -n "$PHONE_TEST_JOB" ]; then
+              phone_dir=/tmp/lumen-runtime/phone
+              mkdir -p "$phone_dir"
+              python3 .circleci/fetch-phone-results.py "$phone_dir" || {
+                echo "Phone artifacts could not be retrieved. See the CircleCI job log." > "$phone_dir/phone-run.log"
+                phone_status=1
+              }
+              if [ ! -f "$phone_dir/phone-run.log" ]; then
+                echo "The phone test did not reach instrumentation." > "$phone_dir/phone-run.log"
+              fi
+              if ! grep -qx 0 "$phone_dir/exit-status"; then phone_status=1; fi
+              phone_args=(--phone-log "$phone_dir/phone-run.log")
+            fi
             /tmp/lumen-report-venv/bin/python .circleci/velo-audio-routing-report.py \
               app/build/outputs/androidTest-results/connected \
               /tmp/lumen-runtime/velo-audio-routing-test-report.pdf \
-              /tmp/lumen-runtime/velo-audio-routing-gradle.log
+              /tmp/lumen-runtime/velo-audio-routing-gradle.log "${phone_args[@]}"
+            exit "$phone_status"
       - store_artifacts:
           path: /tmp/lumen-runtime
 

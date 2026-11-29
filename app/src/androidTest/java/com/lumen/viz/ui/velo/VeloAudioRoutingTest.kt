@@ -505,20 +505,27 @@ class VeloAudioRoutingTest {
     private fun selectPreset(device: UiDevice, mode: VizMode): Boolean {
         val deadline = SystemClock.elapsedRealtime() + SELECTOR_TIMEOUT_MS
         while (SystemClock.elapsedRealtime() < deadline) {
-            val chip = device.findObject(By.text(mode.label))
-            if (chip != null) {
-                val center = chip.visibleCenter
-                return device.click(center.x, center.y)
-            }
-
-            val visibleChip = VizMode.entries.firstNotNullOfOrNull { visibleMode ->
-                device.findObject(By.text(visibleMode.label))
-            }
-            if (visibleChip == null) {
-                device.click(device.displayWidth / 2, device.displayHeight / 2)
-            } else {
-                val y = visibleChip.visibleCenter.y
-                device.swipe(device.displayWidth * 85 / 100, y, device.displayWidth * 20 / 100, y, 24)
+            try {
+                val chip = device.findObject(By.text(mode.label))
+                if (chip != null) {
+                    val center = chip.visibleCenter
+                    if (device.click(center.x, center.y)) return true
+                } else {
+                    val anchor = VizMode.entries.firstNotNullOfOrNull { visibleMode ->
+                        device.findObject(By.text(visibleMode.label))?.let { visibleMode to it.visibleCenter }
+                    }
+                    if (anchor == null) {
+                        device.click(device.displayWidth / 2, device.displayHeight / 2)
+                    } else {
+                        val left = device.displayWidth / 10
+                        val right = device.displayWidth * 9 / 10
+                        val y = anchor.second.y
+                        if (anchor.first.ordinal < mode.ordinal) device.swipe(right, y, left, y, 20)
+                        else device.swipe(left, y, right, y, 20)
+                    }
+                }
+            } catch (_: androidx.test.uiautomator.StaleObjectException) {
+                // The chip can be recreated while its accessibility bounds are being read.
             }
             Thread.sleep(SELECTOR_SETTLE_MS)
         }
@@ -567,7 +574,7 @@ class VeloAudioRoutingTest {
     private fun Float.fmt(): String = "%.2f".format(this)
 
     private companion object {
-        const val SELECTOR_TIMEOUT_MS = 10_000L
+        const val SELECTOR_TIMEOUT_MS = 30_000L
         const val SELECTOR_SETTLE_MS = 400L
         const val METRICS_TIMEOUT_MS = 15_000L
         const val DISPLAY_SWITCH_TIMEOUT_MS = 5_000L

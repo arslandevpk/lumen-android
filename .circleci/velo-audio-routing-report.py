@@ -60,7 +60,7 @@ def read_live_checks(log):
     return rows
 
 
-def report(results, output, log):
+def report(results, output, log, phone_log=None):
     live_checks = read_live_checks(log)
     error = ""
     try:
@@ -85,6 +85,7 @@ def report(results, output, log):
     paragraph("Velo audio routing test report", "", "Title")
     paragraph("Commit", os.getenv("CIRCLE_SHA1", "unknown"))
     paragraph("Branch", os.getenv("CIRCLE_BRANCH", "unknown"))
+    paragraph("FPS interpretation", "The FPS result uses actual renderer frame timestamps. A measured result outside the asserted range fails the test. SwiftShader results describe this emulator.")
     paragraph("Emulator", "lumen-ci, Android API 35 Google APIs, x86_64, SwiftShader.")
     paragraph("Build", "The emulator APK exercises the same commit as the ARM64 APK through an x86_64 build.")
     for name in sorted(PRESETS.keys() | cases.keys()):
@@ -149,6 +150,19 @@ def report(results, output, log):
     else:
         paragraph("Onset consistency: " + ("Failed" if sync_failed else "Not run"),
                   f"Comparable onset measurements available for {len(timings)} of {len(PRESETS)} presets.")
+    if phone_log is not None:
+        phone_checks = read_live_checks(phone_log)
+        paragraph("Physical Android phone", "", "Heading2")
+        paragraph("Device and test run", phone_log.read_text(errors="replace")[:1200])
+        paragraph("Source", "ARM64 instrumentation. The emulator results above are preserved.")
+        for preset in PRESETS.values():
+            paragraph(preset, "", "Heading3")
+            for check in ("Resolution", "Refresh rate", "Rendered FPS", "Native-size fullscreen surface", "Audio-to-render sync"):
+                row = phone_checks.get((preset, check))
+                if row:
+                    paragraph(f'{check}: {row["result"]}', row["detail"])
+                else:
+                    paragraph(f"{check}: Not run", "No phone measurement was reported.")
     output.parent.mkdir(parents=True, exist_ok=True)
     SimpleDocTemplate(str(output)).build(story)
     return not sync_failed
@@ -159,8 +173,9 @@ def main():
     parser.add_argument("results", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("log", type=Path)
+    parser.add_argument("--phone-log", type=Path)
     args = parser.parse_args()
-    if not report(args.results, args.output, args.log):
+    if not report(args.results, args.output, args.log, args.phone_log):
         raise SystemExit("One or more onset consistency checks failed. See the PDF artifact.")
 
 
