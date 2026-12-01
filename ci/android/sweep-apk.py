@@ -90,14 +90,14 @@ def screenshot(name):
 
 
 def check_display_and_volume():
-    display = shell("dumpsys", "display")
+    display = shell("dumpsys", "-t", "25", "display")
     record = next((line for line in display.splitlines() if "mActiveMode=" in line), "")
     if not record:
         record = next((line for line in display.splitlines() if "mActiveSfDisplayMode=" in line), "")
     match = re.search(r"(?:fps|refreshRate)=([\d.]+)", record)
     if not match:
         record = next((line for line in display.splitlines()
-                       if 'DisplayInfo{"Built-in Screen"' in line and "supportedModes" in line), "")
+                       if 'DisplayDeviceInfo{"Built-in Screen"' in line and "supportedModes" in line), "")
         active_id = re.search(r"\bmodeId (\d+)", record)
         if active_id:
             match = re.search(r"\{id=" + active_id[1] + r",[^}]*fps=([\d.]+)", record)
