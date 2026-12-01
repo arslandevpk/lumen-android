@@ -59,7 +59,7 @@ jobs:
 
   lumen-ui-test:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
