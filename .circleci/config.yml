@@ -38,6 +38,8 @@ jobs:
             test "$package_id" = "com.lumen.viz"
             "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$apk"
             unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/liblumen_milkdrop.so
+            unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/liblumen_mic.so
+            unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/liboboe.so
             sha256sum "$apk"
       - store_artifacts:
           path: app/build/outputs/apk/debug/app-debug.apk
