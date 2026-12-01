@@ -7,7 +7,8 @@ sudo apt-get update -qq
 sudo apt-get install -y adb pulseaudio pulseaudio-utils libpulse0 libgl1 libx11-6 libxcb1 libnss3
 
 sdk="$RUNNER_TEMP/lumen-android-sdk"
-mkdir -p "$sdk"
+mkdir -p "$sdk/platform-tools"
+ln -s /usr/bin/adb "$sdk/platform-tools/adb"
 echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
 echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
 
