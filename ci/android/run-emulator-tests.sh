@@ -43,15 +43,20 @@ cp "$config" artifacts/avd-config.ini
 "$ANDROID_HOME/emulator/emulator" -list-avds | tee artifacts/avd-list.txt
 grep -Fx "$name" artifacts/avd-list.txt
 
-# Host and guest ISA differ, so this experiment uses QEMU software CPU emulation.
-"$ANDROID_HOME/emulator/emulator" -avd "$name" -port 5554 -accel off -memory "$RAM_MB" \
+[[ "$(uname -m)" == aarch64 ]]
+acceleration=off
+if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+    acceleration=on
+fi
+printf 'Host: %s, acceleration: %s\n' "$(uname -m)" "$acceleration" | tee artifacts/host.txt
+"$ANDROID_HOME/emulator/emulator" -avd "$name" -port 5554 -accel "$acceleration" -memory "$RAM_MB" \
     -no-snapshot -no-window -gpu swiftshader_indirect -no-boot-anim -allow-host-audio \
     > artifacts/emulator.log 2>&1 &
 emulator_pid=$!
 deadline=$((SECONDS + 720))
 while [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" != 1 ]]; do
     if ! kill -0 "$emulator_pid" 2>/dev/null || (( SECONDS >= deadline )); then
-        echo "::error::API $API_LEVEL ARM64 emulator did not boot under software emulation."
+        echo "::error::API $API_LEVEL ARM64 emulator did not boot (acceleration=$acceleration)."
         tail -80 artifacts/emulator.log
         exit 1
     fi
@@ -109,9 +114,15 @@ adb install -r "$apk_path"
 adb shell pm path com.lumen.viz | grep -F 'package:'
 adb shell pm grant com.lumen.viz android.permission.RECORD_AUDIO
 
-sdkmanager --install 'platforms;android-35'
-install -Dm644 "$WAV_PATH" testplayer/build/fixture/res/raw/lumentest_audio.wav
-gradle --no-daemon -PlumenEmulatorCi=true :testplayer:assembleDebug
+# The independent player build runs in parallel with the ARM64 boot attempt.
+player_dir="$RUNNER_TEMP/lumen-player"
+for attempt in {1..24}; do
+    if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name testplayer --dir "$player_dir"; then
+        break
+    fi
+    sleep 10
+done
+test -s "$player_dir/testplayer-debug.apk"
 
 run_phase() {
     python3 ci/android/sweep-apk.py "$1" "$REFRESH_HZ" "$fixture_seconds"
@@ -130,7 +141,7 @@ wait "$pulse_pid" 2>/dev/null || true
 pulse_pid=
 
 adb shell am force-stop com.lumen.viz
-adb install -r testplayer/build/outputs/apk/debug/testplayer-debug.apk
+adb install -r "$player_dir/testplayer-debug.apk"
 adb shell am start -W -n com.lumen.testplayer/.MainActivity
 run_phase capture || capture_status=$?
 
