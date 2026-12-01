@@ -6,6 +6,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.media.audiofx.Visualizer
@@ -13,7 +14,9 @@ import android.media.projection.MediaProjection
 import android.net.Uri
 import android.util.Log
 import com.lumen.viz.BuildConfig
+import com.lumen.viz.diagnostics.DiagnosticsSession
 import com.lumen.viz.model.AudioSource
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -23,6 +26,14 @@ data class MilkdropAudio(
     val left: FloatArray,
     val right: FloatArray?,
     val sampleRate: Float,
+    val analysisFrameId: Long = 0,
+    val sourceName: String = "unavailable",
+    val sampleStartId: Long = 0,
+    val sampleEndId: Long = 0,
+    val requestedFftSize: Int = 0,
+    val effectiveFftSize: Int = 0,
+    val sensitivity: Float = 1f,
+    val intensity: Float = 0f,
 )
 
 data class FilePlaybackSample(
@@ -40,6 +51,14 @@ data class Frame(
     val milkdropAudio: MilkdropAudio? = null,
     val spectrum: FloatArray = FloatArray(0),
     val filePlaybackSample: FilePlaybackSample? = null,
+    val frameId: Long = 0,
+    val sourceName: String = "unavailable",
+    val sampleStartId: Long = 0,
+    val sampleEndId: Long = 0,
+    val sampleRateHz: Int = 0,
+    val requestedFftSize: Int = 0,
+    val sensitivity: Float = 1f,
+    val sampleCapturedAtNs: Long = 0,
 ) {
     // The strongest smoothed band drives whole-frame motion in Pulse and Wave.
     val intensity: Float = bars.maxOrNull()?.coerceIn(0f, 1f) ?: 0f
@@ -64,8 +83,16 @@ class AudioEngine(private val context: Context) {
     private val latestLeft = FloatArray(MAX_FFT)
     private val latestRight = FloatArray(MAX_FFT)
     private var latestSampleCount = 0
+    private var latestSampleStartId = 0L
+    private var latestSampleEndId = 0L
+    private var latestSampleCaptureNs = 0L
+    private val sampleCounter = AtomicLong()
+    private val analysisCounter = AtomicLong()
+    private val streamCounter = AtomicLong()
     private val audioFeatures = AudioFeatureAnalyzer()
     private var lastInternalFrameDiagMs = 0L
+    private var lastFallbackDiagMs = 0L
+    private var lastFileFrameDiagNs = 0L
     private var lastFrameMs: Long? = null
     private var elapsedMs = 1000f / 90f
     @Volatile private var running = false
@@ -147,6 +174,9 @@ class AudioEngine(private val context: Context) {
             latestLeft.fill(0f)
             latestRight.fill(0f)
             latestSampleCount = 0
+            latestSampleStartId = sampleCounter.get()
+            latestSampleEndId = latestSampleStartId
+            latestSampleCaptureNs = 0L
         }
     }
 
@@ -196,8 +226,33 @@ class AudioEngine(private val context: Context) {
     fun frame(nowMs: Long, sens: Float, milkdrop: Boolean = false): Frame {
         elapsedMs = lastFrameMs?.let { (nowMs - it).coerceAtLeast(0L).toFloat() } ?: (1000f / 90f)
         lastFrameMs = nowMs
-        return if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
+        val sourceFrame = if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
         else render(nowMs, sens, milkdrop)
+        if (!DiagnosticsSession.isActive()) return sourceFrame
+        val sampleRange = if (source == AudioSource.MIC || source == AudioSource.INTERNAL) {
+            synchronized(lock) { Triple(latestSampleStartId, latestSampleEndId, latestSampleCaptureNs) }
+        } else Triple(0L, 0L, 0L)
+        val result = sourceFrame.copy(
+            frameId = analysisCounter.incrementAndGet(),
+            sourceName = source.name,
+            sampleStartId = sampleRange.first,
+            sampleEndId = sampleRange.second,
+            sampleRateHz = sourceFrame.sampleRateHz,
+            requestedFftSize = fftSize,
+            sensitivity = sens,
+            sampleCapturedAtNs = sampleRange.third,
+            milkdropAudio = sourceFrame.milkdropAudio?.copy(
+                analysisFrameId = analysisCounter.get(),
+                sourceName = source.name,
+                sampleStartId = sampleRange.first,
+                sampleEndId = sampleRange.second,
+                requestedFftSize = fftSize,
+                effectiveFftSize = sourceFrame.effectiveFftSize ?: 0,
+                sensitivity = sens,
+                intensity = sourceFrame.intensity,
+            ),
+        )
+        return result
     }
 
     private fun render(nowMs: Long, sens: Float, milkdrop: Boolean): Frame = when (source) {
@@ -213,6 +268,15 @@ class AudioEngine(private val context: Context) {
                 readOutputMix()
             } else {
                 null
+            }
+            if (mix != null && DiagnosticsSession.isActive() && nowMs - lastFallbackDiagMs >= 1000L) {
+                lastFallbackDiagMs = nowMs
+                DiagnosticsSession.event("audio_fallback_selected", mapOf(
+                    "requestedSource" to "INTERNAL",
+                    "activeImplementation" to "android.media.audiofx.Visualizer output mix",
+                    "reason" to "AudioRecord stereo buffers were silent",
+                    "sampleCount" to mix.size.toString(),
+                ))
             }
             if (stereo) outputMixHasSignal = mix != null
             val frame = if (mix != null) {
@@ -259,6 +323,16 @@ class AudioEngine(private val context: Context) {
             TAG,
             "Playback capture configured: usages=MEDIA,GAME,UNKNOWN; sampleRate=$RATE; channels=stereo; encoding=PCM16",
         )
+        if (DiagnosticsSession.isActive()) {
+            DiagnosticsSession.event("playback_capture_configuration", mapOf(
+                "matchingUsages" to "MEDIA,GAME,UNKNOWN",
+                "systemCapturePolicy" to "not_measured",
+                "projectionActive" to "true",
+                "channelMaskRequested" to "CHANNEL_IN_STEREO",
+                "encodingRequested" to "PCM_16BIT",
+                "sampleRateRequestedHz" to RATE.toString(),
+            ))
+        }
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(RATE)
@@ -276,11 +350,31 @@ class AudioEngine(private val context: Context) {
 
     private fun startRecord(rec: AudioRecord) {
         record = rec
+        val streamId = streamCounter.incrementAndGet()
         running = true
         val ch = rec.format.channelCount.coerceAtLeast(1)
         val internal = source == AudioSource.INTERNAL
         rec.startRecording()
         check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord did not start" }
+        if (DiagnosticsSession.isActive()) {
+            DiagnosticsSession.event("audio_stream_started", mapOf(
+                "streamId" to streamId.toString(),
+                "source" to source.name,
+                "implementation" to if (internal) "AudioPlaybackCapture_AudioRecord" else "Microphone_AudioRecord",
+                "requestedSampleRateHz" to RATE.toString(),
+                "configuredSampleRateHz" to rec.format.sampleRate.toString(),
+                "configuredChannels" to ch.toString(),
+                "channelMask" to rec.format.channelMask.toString(),
+                "encoding" to rec.format.encoding.toString(),
+                "bufferBytes" to rec.bufferSizeInBytes.toString(),
+                "bufferFrames" to rec.bufferSizeInFrames.toString(),
+                "audioRecordState" to rec.state.toString(),
+                "permissionGranted" to "true",
+                "rawPcmExport" to "disabled",
+                "routedDeviceType" to (rec.routedDevice?.type?.toString() ?: "unavailable"),
+                "routedDeviceProductName" to (rec.routedDevice?.productName?.toString() ?: "unavailable"),
+            ))
+        }
         if (internal) {
             CaptureDiagnostics.info(
                 TAG,
@@ -292,6 +386,7 @@ class AudioEngine(private val context: Context) {
             val buf = ShortArray(MAX_FFT * 2)
             var lastSound = System.currentTimeMillis()
             var lastReadDiag = lastSound
+            var lastTimestampDiag = lastSound
             var readCalls = 0
             var zeroReads = 0
             var shortValuesRead = 0L
@@ -305,6 +400,12 @@ class AudioEngine(private val context: Context) {
                 readCalls++
                 if (r < 0) {
                     CaptureDiagnostics.error(TAG, "AudioRecord.read failed: $r")
+                    if (DiagnosticsSession.isActive()) {
+                        DiagnosticsSession.event("audio_read_error", mapOf(
+                                "streamId" to streamId.toString(),
+                                "readResult" to r.toString(),
+                        ))
+                    }
                     onStatus?.invoke("Capture stopped (error $r). Try Internal again.")
                     break
                 }
@@ -313,18 +414,34 @@ class AudioEngine(private val context: Context) {
                 } else {
                     shortValuesRead += r
                     val frames = r / ch
+                    var acceptedRead = false
                     var peak = 0
+                    val collectMetrics = DiagnosticsSession.isActive()
                     synchronized(lock) {
                         if (!running || thread !== Thread.currentThread() || n != fftSize) return@synchronized
                         val count = min(frames, n)
+                        val endId = sampleCounter.addAndGet(frames.toLong())
+                        latestSampleStartId = endId - frames
+                        latestSampleEndId = endId
+                        latestSampleCaptureNs = System.nanoTime()
+                        acceptedRead = true
                         for (i in 0 until count) {
                             val left = buf[i * ch].toInt()
                             val right = if (ch > 1) buf[i * ch + 1].toInt() else left
-                            latestLeft[i] = left / 32768f
-                            latestRight[i] = right / 32768f
+                            val leftFloat = left / 32768f
+                            val rightFloat = right / 32768f
+                            latestLeft[i] = leftFloat
+                            latestRight[i] = rightFloat
                             peak = max(peak, max(abs(left), abs(right)))
                         }
                         latestSampleCount = count
+                    }
+                    if (collectMetrics && acceptedRead && frames > 0) {
+                        val endId = sampleCounter.get()
+                        DiagnosticsSession.recordAudioRead(
+                            streamId, source.name, endId - frames, endId, rec.format.sampleRate,
+                            ch, r, buf.copyOf(frames * ch),
+                        )
                     }
                     highestPeak = max(highestPeak, peak)
                     if (peak > CAPTURE_SIGNAL_THRESHOLD * 32768f) audibleReads++
@@ -339,6 +456,18 @@ class AudioEngine(private val context: Context) {
                 }
 
                 val now = System.currentTimeMillis()
+                if (DiagnosticsSession.isActive() && now - lastTimestampDiag >= 2000L) {
+                    val timestamp = AudioTimestamp()
+                    val result = rec.getTimestamp(timestamp, AudioTimestamp.TIMEBASE_MONOTONIC)
+                    DiagnosticsSession.event("audio_clock_anchor", mapOf(
+                        "streamId" to streamId.toString(),
+                        "timestampStatus" to result.toString(),
+                        "framePosition" to if (result == AudioRecord.SUCCESS) timestamp.framePosition.toString() else "unavailable",
+                        "audioTimestampNs" to if (result == AudioRecord.SUCCESS) timestamp.nanoTime.toString() else "unavailable",
+                        "timebase" to "MONOTONIC",
+                    ))
+                    lastTimestampDiag = now
+                }
                 if (internal && now - lastReadDiag >= 3000L) {
                     CaptureDiagnostics.info(
                         TAG,
@@ -422,6 +551,20 @@ class AudioEngine(private val context: Context) {
         val samples = FloatArray(effect.captureSize) { i ->
             ((fileWave[i].toInt() and 0xFF) - 128) / 128f
         }
+        val captureNow = System.nanoTime()
+        if (DiagnosticsSession.isActive() && captureNow - lastFileFrameDiagNs >= 100_000_000L) {
+            lastFileFrameDiagNs = captureNow
+            DiagnosticsSession.event("file_visualizer_sample", mapOf(
+                "source" to "FILE",
+                "implementation" to "android.media.audiofx.Visualizer waveform",
+                "positionMs" to (player?.currentPosition?.toString() ?: "unavailable"),
+                "captureTimestampNs" to captureNow.toString(),
+                "captureSamples" to samples.size.toString(),
+                "samplingRateHz" to (effect.samplingRate / 1000f).toString(),
+                "channels" to "mono_visualizer_output",
+                "rawPcmExport" to "disabled",
+            ))
+        }
         val requestedFftSize = fftSize
         val sample = if (BuildConfig.DEBUG) player?.let {
             FilePlaybackSample(it.currentPosition, System.nanoTime(), requestedFftSize, sens)
@@ -475,6 +618,7 @@ class AudioEngine(private val context: Context) {
                 MilkdropAudio(leftWindow, rightWindow, sampleRate)
             } else null,
             spectrum = if (milkdrop) audioFeatures.spectrum(magnitudes, sensitivity, elapsedMs) else FloatArray(0),
+            sampleRateHz = sampleRate.toInt(),
         )
     }
 

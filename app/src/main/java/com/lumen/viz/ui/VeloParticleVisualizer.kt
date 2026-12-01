@@ -25,6 +25,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.lumen.viz.audio.FilePlaybackSample
 import com.lumen.viz.audio.Frame
+import com.lumen.viz.diagnostics.DiagnosticsSession
 import com.lumen.viz.model.VizMode
 import com.lumen.viz.ui.velo.BeatPulse
 import com.lumen.viz.ui.velo.AudioWebScene
@@ -89,6 +90,14 @@ private class VeloParticleView(
         val timeMs: Long,
         val filePlaybackSample: FilePlaybackSample? = null,
         val effectiveFftSize: Int? = null,
+        val analysisFrameId: Long = 0,
+        val sensitivity: Float = 1f,
+        val sourceName: String = "unavailable",
+        val sampleStartId: Long = 0,
+        val sampleEndId: Long = 0,
+        val requestedFftSize: Int = 0,
+        val inputChannels: Int = 1,
+        val channelConversion: String = "mono",
     )
 
     private val latest = AtomicReference(Input(FloatArray(3), 0f, EMPTY_PCM, EMPTY_SPECTRUM, 0L))
@@ -141,6 +150,8 @@ private class VeloParticleView(
         } else {
             EMPTY_PCM
         }
+        val stereoInput = mode?.usesVeloRenderer == true && frame?.milkdropAudio?.right != null
+        val inputChannels = if (stereoInput) 2 else 1
         val sourceSpectrum = frame?.spectrum
         val spectrum = if (sourceSpectrum?.size == 128) {
             sourceSpectrum
@@ -156,7 +167,12 @@ private class VeloParticleView(
         }
         latest.set(
             Input(bands, frame?.intensity ?: 0f, pcm, spectrum, timeMs,
-                frame?.filePlaybackSample, frame?.effectiveFftSize),
+                frame?.filePlaybackSample, frame?.effectiveFftSize,
+                frame?.frameId ?: 0, frame?.sensitivity ?: 1f,
+                frame?.sourceName ?: "unavailable",
+                frame?.sampleStartId ?: 0, frame?.sampleEndId ?: 0,
+                frame?.requestedFftSize ?: 0, inputChannels,
+                if (stereoInput) "stereo_averaged_to_mono_before_Velo_renderer" else "mono_or_synthetic"),
         )
         requestRender()
     }
@@ -189,11 +205,19 @@ private class VeloParticleView(
         private var reportedFrame = false
         private var width = 1
         private var height = 1
+        private var renderedFrames = 0L
+        private var lastConsumedFrameId = -1L
 
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             startMs = null
             reportedFrame = false
             PcmTransient.reset()
+            DiagnosticsSession.event("renderer_initialized", mapOf(
+                "preset" to (mode?.name ?: "INTRO"),
+                "renderer" to "velo-opengl",
+                "backend" to "OpenGL ES 3",
+                "initialized" to "true",
+            ))
             if (BuildConfig.DEBUG) mode?.takeIf { it.usesVeloRenderer }?.let(VeloRenderMetrics::begin)
             renderSafely {
                 if (introScene != null) {
@@ -221,6 +245,11 @@ private class VeloParticleView(
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
             this.width = width.coerceAtLeast(1)
             this.height = height.coerceAtLeast(1)
+            DiagnosticsSession.event("renderer_surface_changed", mapOf(
+                "preset" to (mode?.name ?: "INTRO"),
+                "widthPx" to this.width.toString(),
+                "heightPx" to this.height.toString(),
+            ))
             if (BuildConfig.DEBUG) {
                 mode?.takeIf { it.usesVeloRenderer }?.let {
                     VeloRenderMetrics.surfaceChanged(it, this.width, this.height)
@@ -237,6 +266,8 @@ private class VeloParticleView(
 
         override fun onDrawFrame(gl: GL10?) {
             if (!ready) return
+            val diagnosticsActive = DiagnosticsSession.isActive()
+            val renderStartNs = if (diagnosticsActive) System.nanoTime() else 0L
             renderSafely {
                 val input = latest.get()
                 val first = startMs ?: input.timeMs.also { startMs = it }
@@ -267,6 +298,27 @@ private class VeloParticleView(
                         if (sceneMode.usesVeloBeatPulse) BeatPulse.beatCount else 0,
                         PcmTransient.envelope,
                     )
+                    if (diagnosticsActive) DiagnosticsSession.recordRendererInput(mapOf(
+                        "analysisFrameId" to input.analysisFrameId.toString(),
+                        "sampleStartId" to input.sampleStartId.toString(),
+                        "sampleEndId" to input.sampleEndId.toString(),
+                        "source" to input.sourceName,
+                        "preset" to sceneMode.name,
+                        "effectiveFftSize" to (input.effectiveFftSize?.toString() ?: "unavailable"),
+                        "requestedFftSize" to input.requestedFftSize.toString(),
+                        "sensitivity" to input.sensitivity.toString(),
+                        "inputChannels" to input.inputChannels.toString(),
+                        "channelConversion" to input.channelConversion,
+                        "low" to audio.low.toString(),
+                        "mid" to audio.mid.toString(),
+                        "high" to audio.high.toString(),
+                        "intensity" to audio.intensity.toString(),
+                        "beat" to audio.beat.toString(),
+                        "beatCount" to audio.beatCount.toString(),
+                        "pcmTransient" to audio.pcmTransient.toString(),
+                        "inputReused" to (input.analysisFrameId == lastConsumedFrameId).toString(),
+                    ))
+                    lastConsumedFrameId = input.analysisFrameId
                     scene.draw(audio, timeSec, 1f)
                     if (postProcessor.isReady) {
                         val isVeloMode = mode?.usesVeloRenderer == true
@@ -299,6 +351,14 @@ private class VeloParticleView(
                     reportedFrame = true
                     Log.i("LumenParticles", "$label rendered its first frame")
                 }
+                renderedFrames++
+                if (diagnosticsActive) {
+                    DiagnosticsSession.recordRender(
+                        input.analysisFrameId, mode?.name ?: "INTRO", "velo-opengl",
+                        renderStartNs, System.nanoTime() - renderStartNs,
+                        width, height, input.intensity, renderedFrames,
+                    )
+                }
             }
         }
 
@@ -323,6 +383,11 @@ private class VeloParticleView(
             } catch (error: RuntimeException) {
                 ready = false
                 Log.e("LumenParticles", "$label rendering failed", error)
+                DiagnosticsSession.event("renderer_error", mapOf(
+                    "preset" to (mode?.name ?: "INTRO"),
+                    "renderer" to "velo-opengl",
+                    "error" to (error.message ?: error.javaClass.simpleName),
+                ))
                 post { onFailure() }
             }
         }

@@ -20,6 +20,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.lumen.viz.audio.MilkdropAudio
+import com.lumen.viz.diagnostics.DiagnosticsSession
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
@@ -112,6 +113,9 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
         private var rendered = false
         private var lastAudio: MilkdropAudio? = null
         private var lastAudioTime = 0L
+        private var width = 0
+        private var height = 0
+        private var renderedFrames = 0L
 
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             handle = try {
@@ -121,6 +125,14 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
                 0L
             }
             val failed = handle == 0L
+            if (DiagnosticsSession.isActive()) {
+                DiagnosticsSession.event("renderer_initialized", mapOf(
+                    "preset" to "REFLECTIONS",
+                    "renderer" to "native-projectm-opengl",
+                    "initialized" to (!failed).toString(),
+                    "backend" to "OpenGL ES 3",
+                ))
+            }
             post { onFailure(failed) }
             rendered = false
             lastAudio = null
@@ -128,12 +140,21 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
         }
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+            this.width = width
+            this.height = height
+            if (DiagnosticsSession.isActive()) {
+                DiagnosticsSession.event("renderer_surface_changed", mapOf(
+                    "preset" to "REFLECTIONS", "widthPx" to width.toString(), "heightPx" to height.toString(),
+                ))
+            }
             if (handle != 0L) MilkdropNative.resize(handle, width, height)
         }
 
         override fun onDrawFrame(gl: GL10?) {
             if (handle == 0L) return
             val audio = pendingAudio.get()
+            val diagnosticsActive = DiagnosticsSession.isActive()
+            val renderStartNs = if (diagnosticsActive) System.nanoTime() else 0L
             val now = System.nanoTime()
             val pcm = if (audio != null && audio !== lastAudio) {
                 val elapsed = if (lastAudioTime == 0L) 1.0 / MILKDROP_FPS else (now - lastAudioTime) / 1e9
@@ -152,6 +173,29 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
             }
             lastAudio = audio
             MilkdropNative.render(handle, pcm, if (audio?.right == null) 1 else 2)
+            renderedFrames++
+            if (diagnosticsActive) DiagnosticsSession.recordRendererInput(mapOf(
+                "analysisFrameId" to (audio?.analysisFrameId?.toString() ?: "0"),
+                "sampleStartId" to (audio?.sampleStartId?.toString() ?: "0"),
+                "sampleEndId" to (audio?.sampleEndId?.toString() ?: "0"),
+                "source" to (audio?.sourceName ?: "unavailable"),
+                "preset" to "REFLECTIONS",
+                "requestedFftSize" to (audio?.requestedFftSize?.toString() ?: "unavailable"),
+                "effectiveFftSize" to (audio?.effectiveFftSize?.toString() ?: "unavailable"),
+                "sensitivity" to (audio?.sensitivity?.toString() ?: "unavailable"),
+                "inputChannels" to if (audio?.right == null) "1" else "2",
+                "sampleRateHz" to (audio?.sampleRate?.toString() ?: "unavailable"),
+                "pcmFramesSubmitted" to (pcm?.size?.div(if (audio?.right == null) 1 else 2)?.toString() ?: "0"),
+                "audioInputReused" to (pcm == null).toString(),
+                "intensity" to (audio?.intensity?.toString() ?: "unavailable"),
+            ))
+            if (diagnosticsActive) {
+                DiagnosticsSession.recordRender(
+                    audio?.analysisFrameId ?: 0, "REFLECTIONS", "native-projectm-opengl",
+                    renderStartNs, System.nanoTime() - renderStartNs, width, height,
+                    audio?.intensity ?: 0f, renderedFrames,
+                )
+            }
             if (!rendered) {
                 rendered = true
                 android.util.Log.i("LumenMilkdrop", "Reflections rendered its first frame")

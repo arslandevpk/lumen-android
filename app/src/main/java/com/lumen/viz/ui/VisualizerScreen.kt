@@ -52,9 +52,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +84,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumen.viz.audio.AudioEngine
 import com.lumen.viz.audio.Frame
+import com.lumen.viz.diagnostics.DiagnosticsSession
+import com.lumen.viz.diagnostics.DiagnosticsState
 import com.lumen.viz.model.AudioSource
 import com.lumen.viz.model.Themes
 import com.lumen.viz.model.VizMode
@@ -117,6 +121,9 @@ fun VisualizerScreen(
     onDisplayRate: (Float, Boolean) -> Unit,
     onExportCaptureDiagnostics: () -> Unit,
     onFftSize: (Int) -> Unit,
+    onDiagnosticsToggle: (Boolean, Map<String, String>) -> Unit,
+    onShareDiagnostics: () -> Unit,
+    onSaveDiagnostics: () -> Unit,
 ) {
     var mode by rememberSaveable { mutableStateOf(VizMode.BARS) }
     var themeId by rememberSaveable { mutableStateOf("seafoam") }
@@ -144,6 +151,7 @@ fun VisualizerScreen(
     }
     val sensNow by rememberUpdatedState(AudioResponse.gain(sensitivityStep.toFloat()))
     val modeNow by rememberUpdatedState(mode)
+    val diagnostics by DiagnosticsSession.status.collectAsState()
     var frameTimeMs by remember { mutableStateOf(0L) }
 
     val theme: VizTheme = if (themeId == "custom") {
@@ -191,6 +199,11 @@ fun VisualizerScreen(
                     sensNow,
                     modeNow == VizMode.REFLECTIONS ||
                         modeNow.usesVeloRenderer,
+                )
+                DiagnosticsSession.recordAnalysis(
+                    frame,
+                    modeNow.name,
+                    mapOf("theme" to themeId, "fullscreen" to fullscreen.toString()),
                 )
                 playing = engine.isPlaying()
                 val (p, d) = engine.position()
@@ -329,10 +342,69 @@ fun VisualizerScreen(
                     }
                 }
 
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Record diagnostics", color = FG, fontFamily = BODY, fontSize = 14.sp)
+                        Text(
+                            "Video captures the full display, including other apps if Lumen is backgrounded.",
+                            color = SUBTLE, fontFamily = BODY, fontSize = 10.sp,
+                        )
+                        val statusText = diagnostics.message ?: when (diagnostics.state) {
+                            DiagnosticsState.IDLE -> "Off"
+                            DiagnosticsState.PERMISSION_PENDING -> "Permission pending"
+                            DiagnosticsState.RECORDING -> "Recording session"
+                            DiagnosticsState.SAVING -> "Saving session ZIP"
+                            DiagnosticsState.SAVED -> diagnostics.export?.name ?: "Session saved"
+                            DiagnosticsState.FAILED -> "Recording failed"
+                        }
+                        Text(statusText, color = MUTED, fontFamily = BODY, fontSize = 11.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (diagnostics.state == DiagnosticsState.SAVED) {
+                        TextButton(onClick = onShareDiagnostics) { Text("Share", color = ACCENT) }
+                        TextButton(onClick = onSaveDiagnostics) { Text("Save", color = ACCENT) }
+                    }
+                    Switch(
+                        checked = diagnostics.state == DiagnosticsState.PERMISSION_PENDING ||
+                            diagnostics.state == DiagnosticsState.RECORDING ||
+                            diagnostics.state == DiagnosticsState.SAVING,
+                        enabled = diagnostics.state != DiagnosticsState.SAVING,
+                        onCheckedChange = { enabled ->
+                            val initial = mapOf(
+                                "audioSource" to selected.name,
+                                "preset" to mode.name,
+                                "theme" to themeId,
+                                "fftSizeRequested" to fftSize.toString(),
+                                "sensitivityStep" to sensitivityStep.toString(),
+                                "sensitivityGain" to sensNow.toString(),
+                                "sensitivityUnits" to "AudioResponse gain multiplier",
+                                "fullscreen" to fullscreen.toString(),
+                                "displayRateRequestedHz" to displayRate.toString(),
+                                "renderer" to when {
+                                    mode == VizMode.REFLECTIONS -> "native-projectm-opengl"
+                                    mode.usesVeloRenderer -> "velo-opengl"
+                                    else -> "compose-canvas"
+                                },
+                            )
+                            onDiagnosticsToggle(enabled, initial)
+                        },
+                    )
+                }
+
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     VizMode.entries.forEach { m ->
-                        ModeChip(m.label, modeIcon(m), active = mode == m) { mode = m }
+                        ModeChip(m.label, modeIcon(m), active = mode == m) {
+                            mode = m
+                            DiagnosticsSession.event("preset_changed", mapOf(
+                                "preset" to m.name,
+                                "renderer" to if (m == VizMode.REFLECTIONS) "native-projectm-opengl"
+                                    else if (m.usesVeloRenderer) "velo-opengl" else "compose-canvas",
+                            ))
+                        }
                     }
                 }
 
@@ -344,6 +416,11 @@ fun VisualizerScreen(
                             onPick = { c ->
                                 val v = c.toArgb()
                                 when (band) { 0 -> lowC = v; 1 -> midC = v; else -> highC = v }
+                                DiagnosticsSession.event("theme_color_changed", mapOf(
+                                    "theme" to "custom",
+                                    "band" to listOf("low", "mid", "high")[band],
+                                    "argb" to v.toUInt().toString(16),
+                                ))
                             },
                             onClose = { wheelOpen = false },
                             modifier = Modifier.size(132.dp),
@@ -381,6 +458,7 @@ fun VisualizerScreen(
                                     .clickable(role = Role.Button, onClickLabel = t.name) {
                                         themeId = t.id
                                         wheelOpen = false
+                                        DiagnosticsSession.event("theme_changed", mapOf("theme" to t.id))
                                     }
                             )
                         }
@@ -404,8 +482,15 @@ fun VisualizerScreen(
                             onValueChange = { value ->
                                 val step = value.roundToInt()
                                 if (step != sensitivityStep) {
+                                    val previousStep = sensitivityStep
                                     sensitivityStep = step
                                     sensitivityDragging = true
+                                    DiagnosticsSession.event("sensitivity_requested", mapOf(
+                                        "previousStep" to previousStep.toString(),
+                                        "requestedStep" to step.toString(),
+                                        "appliedGain" to AudioResponse.gain(step.toFloat()).toString(),
+                                        "units" to "AudioResponse gain multiplier",
+                                    ))
                                     sliderView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 }
                             },
@@ -453,7 +538,12 @@ fun VisualizerScreen(
                         Slider(
                             value = idx.toFloat(),
                             onValueChange = { v ->
-                                onFftSize(AudioEngine.FFT_OPTIONS[v.roundToInt().coerceIn(0, 2)])
+                                val requested = AudioEngine.FFT_OPTIONS[v.roundToInt().coerceIn(0, 2)]
+                                DiagnosticsSession.event("fft_size_requested", mapOf(
+                                    "requested" to requested.toString(),
+                                    "previousRequested" to fftSize.toString(),
+                                ))
+                                onFftSize(requested)
                             },
                             valueRange = 0f..2f, steps = 1,
                             modifier = Modifier.semantics { contentDescription = "FFT window" },

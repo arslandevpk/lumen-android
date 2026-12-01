@@ -22,6 +22,7 @@ android {
         targetSdk = 35       // Android 15
         versionCode = 2
         versionName = "0.2.0"
+        buildConfigField("String", "GIT_SHA", "\"${System.getenv("CIRCLE_SHA1") ?: "unknown"}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += providers.gradleProperty("lumenAbi").getOrElse("arm64-v8a")

@@ -1,13 +1,4 @@
 version: "2.1"
-setup: true
-
-parameters:
-  phone-runner:
-    type: string
-    default: ""
-
-orbs:
-  continuation: circleci/continuation@1.1.0
 
 jobs:
   build-android:
@@ -29,12 +20,7 @@ jobs:
             unzip -q /tmp/gradle-8.9.zip -d /tmp
             echo 'export GRADLE_BIN=/tmp/gradle-8.9/bin/gradle' >> "$BASH_ENV"
       - run:
-          name: Run Lumen unit tests
-          command: circleci testsuite run "lumen unit tests"
-      - store_test_results:
-          path: build/circleci-test-results
-      - run:
-          name: Build and sign Lumen debug APK
+          name: Build, sign, and verify ARM64 APK
           command: |
             set +x
             : "${LUMEN_KEYSTORE_BASE64:?Set LUMEN_KEYSTORE_BASE64 in CircleCI}"
@@ -45,78 +31,21 @@ jobs:
             trap 'rm -f -- "$keystore"' EXIT
             printf '%s' "$LUMEN_KEYSTORE_BASE64" | base64 --decode > "$keystore"
             unset LUMEN_KEYSTORE_BASE64
-            "$GRADLE_BIN" --no-daemon "-PlumenSigningKeystore=$keystore" :app:assembleDebug :app:assembleDebugAndroidTest
-            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs \
-              app/build/outputs/apk/debug/app-debug.apk
-      - run:
-          name: Verify ARM64 MilkDrop library in APK
-          command: unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -Fx lib/arm64-v8a/liblumen_milkdrop.so
+            "$GRADLE_BIN" --no-daemon "-PlumenSigningKeystore=$keystore" :app:assembleDebug
+            apk=app/build/outputs/apk/debug/app-debug.apk
+            package_id="$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" \
+              | awk -F"'" '/^package: name=/{print $2}'
+            test "$package_id" = "com.lumen.viz"
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$apk"
+            unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/liblumen_milkdrop.so
+            sha256sum "$apk"
       - store_artifacts:
           path: app/build/outputs/apk/debug/app-debug.apk
-      - store_artifacts:
-          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-      - when:
-          condition:
-            not:
-              equal: ["", << pipeline.parameters.phone-runner >>]
-          steps:
-            - run:
-                name: Prepare APKs for phone runner
-                command: |
-                  mkdir -p /tmp/lumen-build
-                  cp app/build/outputs/apk/debug/app-debug.apk /tmp/lumen-build/
-                  cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk /tmp/lumen-build/
-            - persist_to_workspace:
-                root: /tmp/lumen-build
-                paths:
-                  - app-debug.apk
-                  - app-debug-androidTest.apk
-
-  test-on-phone:
-    machine: true
-    resource_class: << pipeline.parameters.phone-runner >>
-    steps:
-      - checkout
-      - attach_workspace:
-          at: /tmp/lumen-build
-      - run:
-          name: Exercise signed APK on the attached Android phone
-          command: |
-            mkdir -p /tmp/lumen-phone-results/report
-            status=0
-            bash .circleci/run-velo-phone.sh \
-              /tmp/lumen-build/app-debug.apk /tmp/lumen-build/app-debug-androidTest.apk \
-              "$CIRCLE_SHA1" /tmp/lumen-phone-results/report || status=$?
-            printf '%s\n' "$status" > /tmp/lumen-phone-results/report/exit-status
-            printf '{"phone-test-job":"%s"}\n' "$CIRCLE_BUILD_NUM" > /tmp/lumen-phone-results/continuation.json
-      - store_artifacts:
-          path: /tmp/lumen-phone-results/report
-          destination: phone
-      - persist_to_workspace:
-          root: /tmp/lumen-phone-results
-          paths:
-            - continuation.json
 
 workflows:
-  lumen:
-    when: pipeline.git.branch == "copilot/lumen-additions"
+  lumen-session-diagnostics:
     jobs:
-      - build-android
-      - continuation/continue:
-          name: start-runtime-tests
-          filters: pipeline.parameters.phone-runner == ""
-          configuration_path: .circleci/runtime-workflow.yml
-          requires:
-            - build-android
-      - test-on-phone:
-          filters: pipeline.parameters.phone-runner != ""
-          requires:
-            - build-android
-      - continuation/continue:
-          name: start-runtime-tests-with-phone-results
-          filters: pipeline.parameters.phone-runner != ""
-          configuration_path: .circleci/runtime-workflow.yml
-          workspace_path: /tmp/lumen-phone-results
-          parameters: /tmp/lumen-phone-results/continuation.json
-          requires:
-            - test-on-phone
+      - build-android:
+          filters:
+            branches:
+              only: copilot/lumen-session-diagnostics

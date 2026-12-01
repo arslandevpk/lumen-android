@@ -9,10 +9,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.util.DisplayMetrics
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.getValue
@@ -26,8 +28,11 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.lumen.viz.audio.AudioEngine
 import com.lumen.viz.audio.CaptureDiagnostics
 import com.lumen.viz.audio.ProjectionService
+import com.lumen.viz.diagnostics.DiagnosticsSession
+import com.lumen.viz.diagnostics.DiagnosticsState
 import com.lumen.viz.model.AudioSource
 import com.lumen.viz.ui.VisualizerScreen
+import java.io.File
 import java.io.IOException
 
 private val AmoledColors = darkColorScheme(
@@ -57,6 +62,9 @@ class MainActivity : ComponentActivity() {
     private var fullscreen by mutableStateOf(false)
     private var fftSize by mutableStateOf(1024)
     private var pending: AudioSource? = null
+    private var pendingProjectionAction: (() -> Unit)? = null
+    private var captureCallbackPending = false
+    private var lastExport: File? = null
 
     private val micPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -69,6 +77,11 @@ class MainActivity : ComponentActivity() {
                 "RECORD_AUDIO permission ${if (granted) "granted" else "denied"}",
             )
         }
+        DiagnosticsSession.event("permission_result", mapOf(
+            "permission" to Manifest.permission.RECORD_AUDIO,
+            "source" to (src?.name ?: "unknown"),
+            "granted" to granted.toString(),
+        ))
         if (granted && src != null) {
             choose(src)
         } else {
@@ -95,6 +108,11 @@ class MainActivity : ComponentActivity() {
         fileName = if (uri.scheme == "file") uri.lastPathSegment ?: "Track" else displayName(uri)
         selected = AudioSource.FILE
         error = engine.start(AudioSource.FILE, uri)
+        DiagnosticsSession.event("audio_source_applied", mapOf(
+            "source" to selected.name,
+            "result" to (error ?: "success"),
+            "fileName" to "withheld_for_privacy",
+        ))
     }
 
     private val captureDiagnosticsPicker = registerForActivityResult(
@@ -125,25 +143,76 @@ class MainActivity : ComponentActivity() {
             "InternalCapture",
             "MediaProjection consent ${if (res.resultCode == RESULT_OK && data != null) "granted" else "denied"}",
         )
+        DiagnosticsSession.event("media_projection_consent_result", mapOf(
+            "granted" to (res.resultCode == RESULT_OK && data != null).toString(),
+            "captureIntent" to "default_display",
+        ))
         if (res.resultCode == RESULT_OK && data != null) {
+            if (!captureCallbackPending && pendingProjectionAction == null) return@registerForActivityResult
             ProjectionService.onProjection = {
-                selected = AudioSource.INTERNAL
-                fileName = null
-                error = engine.start(AudioSource.INTERNAL)
-                if (error != null) resetInternalCapture(error)
+                if (DiagnosticsSession.status.value.state == DiagnosticsState.PERMISSION_PENDING &&
+                    captureCallbackPending
+                ) {
+                    captureCallbackPending = false
+                    startDiagnosticsVideo()
+                }
+                pendingProjectionAction?.invoke()
+                pendingProjectionAction = null
             }
-            ProjectionService.onCaptureEnded = ::resetInternalCapture
+            ProjectionService.onCaptureEnded = { message ->
+                if (selected == AudioSource.INTERNAL) resetInternalCapture(message)
+                else {
+                    DiagnosticsSession.videoStopped(message)
+                    if (message != null) error = message
+                }
+            }
             try {
                 ProjectionService.start(this, res.resultCode, data)
             } catch (e: RuntimeException) {
                 CaptureDiagnostics.error("InternalCapture", "Could not start projection service", e)
-                resetInternalCapture("Could not start internal audio capture. Try Internal audio again.")
+                if (captureCallbackPending) {
+                    captureCallbackPending = false
+                    DiagnosticsSession.videoStopped("Could not start screen capture service.")
+                    DiagnosticsSession.recording()
+                    error = "Could not start screen recording."
+                } else {
+                    resetInternalCapture("Could not start internal audio capture. Try Internal audio again.")
+                }
             }
         } else {
-            error = "Screen capture permission was denied."
-            selected = AudioSource.DEMO
-            engine.goIdle()
+            val action = pendingProjectionAction
+            pendingProjectionAction = null
+            if (captureCallbackPending) {
+                captureCallbackPending = false
+                DiagnosticsSession.videoStopped("Screen capture permission was denied.")
+                DiagnosticsSession.recording()
+            } else if (action != null) {
+                error = "Screen capture permission was denied."
+                selected = AudioSource.DEMO
+                engine.goIdle()
+            }
         }
+    }
+
+    private val saveDiagnosticsPicker = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val source = lastExport
+        if (uri == null) return@registerForActivityResult
+        if (source == null || !source.isFile) {
+            error = "The session ZIP is no longer available."
+            return@registerForActivityResult
+        }
+        Thread({
+            try {
+                contentResolver.openOutputStream(uri)?.use { output ->
+                    source.inputStream().use { input -> input.copyTo(output) }
+                } ?: throw IOException("Could not open the selected destination")
+                runOnUiThread { Toast.makeText(this, "Diagnostics ZIP saved", Toast.LENGTH_SHORT).show() }
+            } catch (e: Exception) {
+                runOnUiThread { error = "Could not save diagnostics ZIP: ${e.message ?: e.javaClass.simpleName}" }
+            }
+        }, "lumen-diagnostics-save").start()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -171,14 +240,31 @@ class MainActivity : ComponentActivity() {
                     fullscreen = fullscreen,
                     fftSize = fftSize,
                     onSource = ::choose,
-                    onPlayPause = { engine.togglePlay() },
-                    onSeek = { engine.seekRatio(it) },
+                    onPlayPause = {
+                        engine.togglePlay()
+                        DiagnosticsSession.event("file_playback_toggled", mapOf("playing" to engine.isPlaying().toString()))
+                    },
+                    onSeek = {
+                        engine.seekRatio(it)
+                        DiagnosticsSession.event("file_playback_seek_requested", mapOf("ratio" to it.toString()))
+                    },
                     onFullscreen = ::toggleFullscreen,
                     onDisplayRate = ::pickDisplayMode,
                     onExportCaptureDiagnostics = ::exportCaptureDiagnostics,
                     onFftSize = { n ->
                         fftSize = n
                         engine.setFftSize(n)
+                        DiagnosticsSession.event("fft_size_applied", mapOf(
+                            "requested" to n.toString(),
+                            "configured" to engine.fftSize.toString(),
+                            "effective" to "observed_per_analysis_frame",
+                        ))
+                    },
+                    onDiagnosticsToggle = ::toggleDiagnostics,
+                    onShareDiagnostics = ::shareDiagnostics,
+                    onSaveDiagnostics = {
+                        lastExport = DiagnosticsSession.status.value.export
+                        lastExport?.let { saveDiagnosticsPicker.launch(it.name) }
                     },
                 )
             }
@@ -188,6 +274,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         applyFullscreen()
+        DiagnosticsSession.event("app_resumed")
         // Re-establish audio after the app was away, keeping the same source.
         if (!engine.isLive()) {
             when (selected) {
@@ -214,11 +301,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         engine.stop()
-        stopInternalCapture()
+        val recording = isFinishing && DiagnosticsSession.status.value.state in setOf(
+                DiagnosticsState.RECORDING, DiagnosticsState.PERMISSION_PENDING,
+            )
+        if (recording) {
+            ProjectionService.stopDiagnosticsRecording("Activity finished.") {
+                DiagnosticsSession.stop()
+                stopInternalCapture(force = true)
+            }
+        } else stopInternalCapture(force = true)
         super.onDestroy()
     }
 
-    private fun stopInternalCapture() {
+    override fun onStop() {
+        DiagnosticsSession.event("app_backgrounded", mapOf("videoContinues" to "true"))
+        super.onStop()
+    }
+
+    private fun stopInternalCapture(force: Boolean = false) {
+        if (!force && DiagnosticsSession.status.value.state in setOf(
+                DiagnosticsState.PERMISSION_PENDING, DiagnosticsState.RECORDING,
+            )
+        ) return
         ProjectionService.onProjection = null
         ProjectionService.onCaptureEnded = null
         stopService(Intent(this, ProjectionService::class.java))
@@ -241,11 +345,85 @@ class MainActivity : ComponentActivity() {
         captureDiagnosticsPicker.launch("lumen-capture-diagnostics-${System.currentTimeMillis()}.txt")
     }
 
+    private fun toggleDiagnostics(enabled: Boolean, initialState: Map<String, String>) {
+        if (enabled) {
+            if (!DiagnosticsSession.start(this, initialState)) {
+                error = DiagnosticsSession.status.value.message
+                return
+            }
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+            DiagnosticsSession.recordDeviceState(metrics, selected.name, fftSize)
+            DiagnosticsSession.event("screen_capture_scope", mapOf(
+                "scope" to "full_display",
+                "disclosure" to "Android MediaProjection consent is required; recording may include content outside Lumen while backgrounded.",
+            ))
+            if (ProjectionService.projection != null) {
+                startDiagnosticsVideo()
+            } else {
+                captureCallbackPending = true
+                DiagnosticsSession.permissionPending()
+                launchProjectionConsent()
+            }
+        } else {
+            captureCallbackPending = false
+            pendingProjectionAction = null
+            if (ProjectionService.projection == null) DiagnosticsSession.stop()
+            else ProjectionService.stopDiagnosticsRecording("user_stopped") {
+                DiagnosticsSession.stop()
+                if (selected != AudioSource.INTERNAL) stopInternalCapture(force = true)
+            }
+        }
+    }
+
+    private fun launchProjectionConsent() {
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        val consent = if (Build.VERSION.SDK_INT >= 34) {
+            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            manager.createScreenCaptureIntent()
+        }
+        projectionLauncher.launch(consent)
+    }
+
+    private fun startDiagnosticsVideo() {
+        val file = DiagnosticsSession.videoFile() ?: return
+        ProjectionService.startDiagnosticsRecording(file) { message ->
+            DiagnosticsSession.videoStopped(message)
+            DiagnosticsSession.recording()
+            error = message
+        }
+    }
+
+    private fun shareDiagnostics() {
+        val file = DiagnosticsSession.status.value.export
+        if (file == null || !file.isFile) {
+            error = "The session ZIP is no longer available."
+            return
+        }
+        lastExport = file
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("application/zip")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(send, "Share diagnostics session"))
+    }
+
     /** Pick the requested refresh rate at the current panel resolution. */
     private fun pickDisplayMode(refreshRate: Float, useVeloRefreshPolicy: Boolean) {
         val d = display ?: return
         val best = DisplayModePolicy.select(d.supportedModes, d.mode, refreshRate, useVeloRefreshPolicy) ?: return
         window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+        DiagnosticsSession.event("display_mode_requested", mapOf(
+            "requestedHz" to refreshRate.toString(),
+            "configuredModeId" to best.modeId.toString(),
+            "configuredModeHz" to best.refreshRate.toString(),
+            "activeModeIdObserved" to d.mode.modeId.toString(),
+            "activeRefreshRateObservedHz" to d.refreshRate.toString(),
+            "measurement" to "Display API; request may not be honored",
+        ))
     }
 
     private fun hasMic() =
@@ -256,11 +434,13 @@ class MainActivity : ComponentActivity() {
         if (src == selected && src != AudioSource.DEMO) {
             engine.goIdle()
             if (src == AudioSource.INTERNAL) stopInternalCapture()
+            DiagnosticsSession.event("audio_source_applied", mapOf("source" to AudioSource.DEMO.name, "result" to "idle"))
             selected = AudioSource.DEMO
             fileName = null
             error = null
             return
         }
+        DiagnosticsSession.event("audio_source_requested", mapOf("source" to src.name))
         val needsMic = src == AudioSource.MIC || src == AudioSource.INTERNAL
         if (needsMic && !hasMic()) {
             pending = src
@@ -271,29 +451,34 @@ class MainActivity : ComponentActivity() {
             AudioSource.FILE -> filePicker.launch(arrayOf("audio/*"))
             AudioSource.INTERNAL -> {
                 CaptureDiagnostics.info("InternalCapture", "Internal audio capture requested")
-                val mpm = getSystemService(MediaProjectionManager::class.java)
-                val consent = if (Build.VERSION.SDK_INT >= 34) {
-                    mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                } else {
-                    mpm.createScreenCaptureIntent()
+                val startInternal = {
+                    selected = AudioSource.INTERNAL
+                    fileName = null
+                    error = engine.start(AudioSource.INTERNAL)
+                    if (error != null) resetInternalCapture(error)
                 }
-                CaptureDiagnostics.info(
-                    "InternalCapture",
-                    "Launching ${if (Build.VERSION.SDK_INT >= 34) "default-display" else "screen"} capture consent",
-                )
-                projectionLauncher.launch(consent)
+                if (ProjectionService.projection != null) startInternal()
+                else {
+                    pendingProjectionAction = startInternal
+                    launchProjectionConsent()
+                }
             }
             else -> {
                 stopInternalCapture()
                 selected = src
                 fileName = null
                 error = engine.start(src)
+                DiagnosticsSession.event("audio_source_applied", mapOf(
+                    "source" to src.name,
+                    "result" to (error ?: "success"),
+                ))
             }
         }
     }
 
     private fun toggleFullscreen() {
         fullscreen = !fullscreen
+        DiagnosticsSession.event("fullscreen_changed", mapOf("fullscreen" to fullscreen.toString()))
         applyFullscreen()
     }
 

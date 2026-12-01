@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import com.lumen.viz.audio.Frame
+import com.lumen.viz.diagnostics.DiagnosticsSession
 import com.lumen.viz.model.VizMode
 import com.lumen.viz.model.VizTheme
 import kotlin.math.PI
@@ -21,10 +22,15 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import java.util.concurrent.atomic.AtomicLong
+
+private val canvasFrameCount = AtomicLong()
 
 @Composable
 fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Modifier) {
     Canvas(modifier) {
+        val diagnosticsActive = DiagnosticsSession.isActive()
+        val startedAtNs = if (diagnosticsActive) System.nanoTime() else 0L
         when (mode) {
             VizMode.BARS -> drawBars(frame.bars, theme)
             VizMode.ORBIT -> drawOrbit(frame.bars, theme)
@@ -46,6 +52,13 @@ fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Mod
             VizMode.SLIPSTREAM, VizMode.ODYSSEY,
             VizMode.ELECTRIC_IRIS, VizMode.AUDIO_WEB, VizMode.CHROMATIC_DOTS,
             VizMode.STRANGE_ATTRACTOR, VizMode.POCKET_LED -> Unit
+        }
+        if (diagnosticsActive) {
+            DiagnosticsSession.recordRender(
+                frame.frameId, mode.name, "compose-canvas", startedAtNs,
+                System.nanoTime() - startedAtNs, size.width.toInt(), size.height.toInt(),
+                frame.intensity, canvasFrameCount.incrementAndGet(),
+            )
         }
     }
 }
