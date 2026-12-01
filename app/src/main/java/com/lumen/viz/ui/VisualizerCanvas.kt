@@ -54,6 +54,43 @@ fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Mod
             VizMode.STRANGE_ATTRACTOR, VizMode.POCKET_LED -> Unit
         }
         if (diagnosticsActive) {
+            val usesWaveform = mode == VizMode.WAVE || mode == VizMode.RIBBON
+            val now = System.nanoTime()
+            DiagnosticsSession.recordRendererInput(mapOf(
+                "analysisFrameId" to frame.frameId.toString(),
+                "sampleStartId" to frame.sampleStartId.toString(),
+                "sampleEndId" to frame.sampleEndId.toString(),
+                "inputFrameOrSampleRangeId" to
+                    "${frame.frameId}:${frame.sampleStartId}-${frame.sampleEndId}",
+                "captureSource" to frame.sourceName,
+                "sourceImplementation" to frame.inputImplementation,
+                "preset" to mode.name,
+                "renderer" to "compose-canvas",
+                "consumptionClass" to "FFT-derived data only",
+                "directPcmSamplesReadByPreset" to "false",
+                "fftDerivedValuesReadByPreset" to "true",
+                "pcmDerivedFeatures" to if (usesWaveform) "processed waveform samples" else "none",
+                "effectiveFftSize" to (frame.effectiveFftSize?.toString() ?: "unavailable"),
+                "requestedFftSize" to frame.requestedFftSize.toString(),
+                "appliedSensitivity" to frame.sensitivity.toString(),
+                "channelFormat" to
+                    "${frame.inputChannelCount}/${frame.inputChannelMask}/${frame.inputEncoding}",
+                "pcmRawOrProcessed" to frame.pcmRawOrProcessed,
+                "downmixed" to "false",
+                "resampled" to "false",
+                "waveformDecimated" to usesWaveform.toString(),
+                "downmixedOrResampled" to if (usesWaveform) {
+                    "waveform sampled to ${frame.wave.size} points; channels preserved when stereo"
+                } else "no PCM sample input; FFT-derived features only",
+                "fallback" to frame.inputFallback,
+                "silenceSubstitution" to (frame.inputFallback == "zero-valued idle frame").toString(),
+                "staleInputReuse" to (
+                    frame.sampleCapturedAtNs > 0L && now - frame.sampleCapturedAtNs > 250_000_000L
+                    ).toString(),
+                "sampleAgeNs" to if (frame.sampleCapturedAtNs > 0L) {
+                    (now - frame.sampleCapturedAtNs).toString()
+                } else "unavailable",
+            ))
             DiagnosticsSession.recordRender(
                 frame.frameId, mode.name, "compose-canvas", startedAtNs,
                 System.nanoTime() - startedAtNs, size.width.toInt(), size.height.toInt(),

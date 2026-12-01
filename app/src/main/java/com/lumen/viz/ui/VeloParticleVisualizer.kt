@@ -98,6 +98,12 @@ private class VeloParticleView(
         val requestedFftSize: Int = 0,
         val inputChannels: Int = 1,
         val channelConversion: String = "mono",
+        val channelMask: Int = 0,
+        val encoding: String = "unavailable",
+        val inputImplementation: String = "unavailable",
+        val inputFallback: String = "none",
+        val pcmRawOrProcessed: String = "unavailable",
+        val sampleRateHz: Int = 0,
     )
 
     private val latest = AtomicReference(Input(FloatArray(3), 0f, EMPTY_PCM, EMPTY_SPECTRUM, 0L))
@@ -172,7 +178,14 @@ private class VeloParticleView(
                 frame?.sourceName ?: "unavailable",
                 frame?.sampleStartId ?: 0, frame?.sampleEndId ?: 0,
                 frame?.requestedFftSize ?: 0, inputChannels,
-                if (stereoInput) "stereo_averaged_to_mono_before_Velo_renderer" else "mono_or_synthetic"),
+                if (stereoInput) "stereo_averaged_to_mono_before_Velo_renderer" else "mono_or_synthetic",
+                frame?.inputChannelMask ?: 0,
+                frame?.inputEncoding ?: "unavailable",
+                frame?.inputImplementation ?: "unavailable",
+                frame?.inputFallback ?: "none",
+                if (pcm.isNotEmpty()) "processed_by_signalFrame_sensitivity_gain" else "no_PCM_array",
+                frame?.sampleRateHz ?: 0,
+            ),
         )
         requestRender()
     }
@@ -280,6 +293,26 @@ private class VeloParticleView(
                 GLES20.glClearColor(0f, 0f, 0f, 1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
                 if (introScene != null) {
+                    if (diagnosticsActive) DiagnosticsSession.recordRendererInput(mapOf(
+                        "analysisFrameId" to input.analysisFrameId.toString(),
+                        "sampleStartId" to input.sampleStartId.toString(),
+                        "sampleEndId" to input.sampleEndId.toString(),
+                        "captureSource" to input.sourceName,
+                        "sourceImplementation" to input.inputImplementation,
+                        "preset" to "INTRO",
+                        "consumptionClass" to "Neither",
+                        "directPcmSamplesReadByPreset" to "false",
+                        "fftDerivedValuesReadByPreset" to "false",
+                        "pcmDerivedFeatures" to "none",
+                        "channelFormat" to "${input.inputChannels}/${input.channelMask}/${input.encoding}",
+                        "pcmRawOrProcessed" to "not_consumed",
+                        "pcmDownmixedOrResampled" to "not_applicable",
+                        "effectiveFftSize" to "not_used",
+                        "appliedSensitivity" to "not_used",
+                        "fallback" to input.inputFallback,
+                        "silenceSubstitution" to "not_applicable",
+                        "staleInputReuse" to (input.analysisFrameId == lastConsumedFrameId).toString(),
+                    ))
                     drawIntro(introScene, input.timeMs / 1000f)
                     if (postProcessor.isReady) postProcessor.present(1.5f, 1f, 0f, 1f, 1f, 1f, 1f)
                 } else {
@@ -298,15 +331,42 @@ private class VeloParticleView(
                         if (sceneMode.usesVeloBeatPulse) BeatPulse.beatCount else 0,
                         PcmTransient.envelope,
                     )
+                    val readsPcmArray = sceneMode == VizMode.SLIPSTREAM && audio.pcm != null
+                    val pcmDerivedFeatures = when (sceneMode) {
+                        VizMode.STARFIELD, VizMode.ELECTRIC_IRIS, VizMode.AUDIO_WEB,
+                        VizMode.CHROMATIC_DOTS, VizMode.STRANGE_ATTRACTOR, VizMode.POCKET_LED ->
+                            "PCM-derived transient/envelope where populated"
+                        VizMode.ODYSSEY -> "PCM-derived beat/envelope"
+                        VizMode.SLIPSTREAM -> "beat envelope plus direct PCM array"
+                        else -> "unavailable"
+                    }
                     if (diagnosticsActive) DiagnosticsSession.recordRendererInput(mapOf(
                         "analysisFrameId" to input.analysisFrameId.toString(),
                         "sampleStartId" to input.sampleStartId.toString(),
                         "sampleEndId" to input.sampleEndId.toString(),
-                        "source" to input.sourceName,
+                        "captureSource" to input.sourceName,
+                        "sourceImplementation" to input.inputImplementation,
                         "preset" to sceneMode.name,
+                        "consumptionClass" to if (readsPcmArray) "Both PCM and FFT-derived data" else "FFT-derived data only",
+                        "directPcmSamplesReadByPreset" to readsPcmArray.toString(),
+                        "fftDerivedValuesReadByPreset" to "true",
+                        "pcmDerivedFeatures" to pcmDerivedFeatures,
+                        "inputFrameOrSampleRangeId" to "${input.analysisFrameId}:${input.sampleStartId}-${input.sampleEndId}",
                         "effectiveFftSize" to (input.effectiveFftSize?.toString() ?: "unavailable"),
                         "requestedFftSize" to input.requestedFftSize.toString(),
                         "sensitivity" to input.sensitivity.toString(),
+                        "appliedSensitivity" to input.sensitivity.toString(),
+                        "channelFormat" to "${input.inputChannels}/${input.channelMask}/${input.encoding}",
+                        "sampleRateHz" to input.sampleRateHz.toString(),
+                        "pcmRawOrProcessed" to input.pcmRawOrProcessed,
+                        "pcmDownmixedOrResampled" to input.channelConversion,
+                        "downmixed" to (input.inputChannels > 1 && input.channelConversion.contains("averaged")).toString(),
+                        "resampled" to "false",
+                        "fallback" to input.inputFallback,
+                        "silenceSubstitution" to (
+                            input.analysisFrameId == 0L || input.pcm.isEmpty() ||
+                                input.inputFallback == "zero-valued idle frame"
+                            ).toString(),
                         "inputChannels" to input.inputChannels.toString(),
                         "channelConversion" to input.channelConversion,
                         "low" to audio.low.toString(),

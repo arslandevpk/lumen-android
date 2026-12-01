@@ -121,7 +121,7 @@ fun VisualizerScreen(
     onDisplayRate: (Float, Boolean) -> Unit,
     onExportCaptureDiagnostics: () -> Unit,
     onFftSize: (Int) -> Unit,
-    onDiagnosticsToggle: (Boolean, Map<String, String>) -> Unit,
+    onDiagnosticsToggle: (Boolean, Map<String, String>, Boolean) -> Unit,
     onShareDiagnostics: () -> Unit,
     onSaveDiagnostics: () -> Unit,
 ) {
@@ -149,6 +149,7 @@ fun VisualizerScreen(
     var frame by remember {
         mutableStateOf(Frame(FloatArray(AudioEngine.BARS), FloatArray(AudioEngine.WAVE)))
     }
+    var includeCapturedAudio by rememberSaveable { mutableStateOf(false) }
     val sensNow by rememberUpdatedState(AudioResponse.gain(sensitivityStep.toFloat()))
     val modeNow by rememberUpdatedState(mode)
     val diagnostics by DiagnosticsSession.status.collectAsState()
@@ -347,6 +348,25 @@ fun VisualizerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
+                        Text("Include captured audio", color = FG, fontFamily = BODY, fontSize = 13.sp)
+                        Text("Opt-in raw PCM WAV in the session ZIP", color = SUBTLE, fontFamily = BODY, fontSize = 10.sp)
+                    }
+                    Switch(
+                        checked = includeCapturedAudio,
+                        enabled = diagnostics.state !in setOf(
+                            DiagnosticsState.PERMISSION_PENDING,
+                            DiagnosticsState.RECORDING,
+                            DiagnosticsState.SAVING,
+                        ),
+                        onCheckedChange = { includeCapturedAudio = it },
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
                         Text("Record diagnostics", color = FG, fontFamily = BODY, fontSize = 14.sp)
                         Text(
                             "Video captures the full display, including other apps if Lumen is backgrounded.",
@@ -381,6 +401,7 @@ fun VisualizerScreen(
                                 "sensitivityStep" to sensitivityStep.toString(),
                                 "sensitivityGain" to sensNow.toString(),
                                 "sensitivityUnits" to "AudioResponse gain multiplier",
+                                "includeCapturedAudio" to includeCapturedAudio.toString(),
                                 "fullscreen" to fullscreen.toString(),
                                 "displayRateRequestedHz" to displayRate.toString(),
                                 "renderer" to when {
@@ -389,7 +410,7 @@ fun VisualizerScreen(
                                     else -> "compose-canvas"
                                 },
                             )
-                            onDiagnosticsToggle(enabled, initial)
+                            onDiagnosticsToggle(enabled, initial, includeCapturedAudio)
                         },
                     )
                 }

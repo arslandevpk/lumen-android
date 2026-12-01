@@ -116,6 +116,7 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
         private var width = 0
         private var height = 0
         private var renderedFrames = 0L
+        private var nativePcmSubmissionCount = 0L
 
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             handle = try {
@@ -173,20 +174,43 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
             }
             lastAudio = audio
             MilkdropNative.render(handle, pcm, if (audio?.right == null) 1 else 2)
+            if (pcm != null) nativePcmSubmissionCount++
             renderedFrames++
             if (diagnosticsActive) DiagnosticsSession.recordRendererInput(mapOf(
                 "analysisFrameId" to (audio?.analysisFrameId?.toString() ?: "0"),
                 "sampleStartId" to (audio?.sampleStartId?.toString() ?: "0"),
                 "sampleEndId" to (audio?.sampleEndId?.toString() ?: "0"),
-                "source" to (audio?.sourceName ?: "unavailable"),
+                "inputFrameOrSampleRangeId" to
+                    "${audio?.analysisFrameId ?: 0}:${audio?.sampleStartId ?: 0}-${audio?.sampleEndId ?: 0}",
+                "captureSource" to (audio?.sourceName ?: "unavailable"),
+                "sourceImplementation" to (audio?.implementation ?: "unavailable"),
                 "preset" to "REFLECTIONS",
+                "renderer" to "native-projectm-opengl",
+                "consumptionClass" to "unverified",
+                "directPcmSamplesReadByPreset" to "unverified",
+                "fftDerivedValuesReadByPreset" to "unverified",
+                "pcmDerivedFeatures" to "native internal consumption is not observable from Kotlin",
                 "requestedFftSize" to (audio?.requestedFftSize?.toString() ?: "unavailable"),
                 "effectiveFftSize" to (audio?.effectiveFftSize?.toString() ?: "unavailable"),
                 "sensitivity" to (audio?.sensitivity?.toString() ?: "unavailable"),
+                "appliedSensitivity" to (audio?.sensitivity?.toString() ?: "unavailable"),
                 "inputChannels" to if (audio?.right == null) "1" else "2",
+                "channelFormat" to "${if (audio?.right == null) 1 else 2}/${audio?.channelMask ?: 0}/${audio?.encoding ?: "unavailable"}",
+                "pcmRawOrProcessed" to (audio?.pcmRawOrProcessed ?: "unavailable"),
+                "downmixed" to "false",
+                "resampled" to "false",
+                "fallback" to (audio?.fallback ?: "no audio frame"),
+                "silenceSubstitution" to "false",
+                "staleInputReuse" to (pcm == null).toString(),
+                "inputObservationPoint" to "Kotlin JNI submission; native null-buffer behavior unverified",
+                "nativePcmSubmission" to if (pcm != null) "PCM buffer submitted to JNI" else "no new PCM buffer submitted",
                 "sampleRateHz" to (audio?.sampleRate?.toString() ?: "unavailable"),
                 "pcmFramesSubmitted" to (pcm?.size?.div(if (audio?.right == null) 1 else 2)?.toString() ?: "0"),
                 "audioInputReused" to (pcm == null).toString(),
+                "nativePcmSubmissionCount" to nativePcmSubmissionCount.toString(),
+                "sampleAgeNs" to if (audio != null && audio.sampleCapturedAtNs > 0) {
+                    (System.nanoTime() - audio.sampleCapturedAtNs).toString()
+                } else "unavailable",
                 "intensity" to (audio?.intensity?.toString() ?: "unavailable"),
             ))
             if (diagnosticsActive) {

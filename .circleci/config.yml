@@ -33,8 +33,8 @@ jobs:
             unset LUMEN_KEYSTORE_BASE64
             "$GRADLE_BIN" --no-daemon "-PlumenSigningKeystore=$keystore" :app:assembleDebug
             apk=app/build/outputs/apk/debug/app-debug.apk
-            package_id="$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" \
-              | awk -F"'" '/^package: name=/{print $2}'
+            package_id=$("$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" \
+              | awk -F"'" '/^package: name=/{print $2}')
             test "$package_id" = "com.lumen.viz"
             "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$apk"
             unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/liblumen_milkdrop.so

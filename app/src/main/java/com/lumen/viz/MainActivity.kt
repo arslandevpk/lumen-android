@@ -334,6 +334,10 @@ class MainActivity : ComponentActivity() {
         selected = AudioSource.DEMO
         fileName = null
         error = message
+        DiagnosticsSession.event("audio_source_applied", mapOf(
+            "source" to AudioSource.DEMO.name,
+            "result" to "reset_after_capture_failure_or_end",
+        ))
     }
 
     private fun exportCaptureDiagnostics() {
@@ -345,9 +349,13 @@ class MainActivity : ComponentActivity() {
         captureDiagnosticsPicker.launch("lumen-capture-diagnostics-${System.currentTimeMillis()}.txt")
     }
 
-    private fun toggleDiagnostics(enabled: Boolean, initialState: Map<String, String>) {
+    private fun toggleDiagnostics(
+        enabled: Boolean,
+        initialState: Map<String, String>,
+        includeCapturedAudio: Boolean,
+    ) {
         if (enabled) {
-            if (!DiagnosticsSession.start(this, initialState)) {
+            if (!DiagnosticsSession.start(this, initialState, includeCapturedAudio)) {
                 error = DiagnosticsSession.status.value.message
                 return
             }
@@ -455,6 +463,10 @@ class MainActivity : ComponentActivity() {
                     selected = AudioSource.INTERNAL
                     fileName = null
                     error = engine.start(AudioSource.INTERNAL)
+                    DiagnosticsSession.event("audio_source_applied", mapOf(
+                        "source" to selected.name,
+                        "result" to (error ?: "success"),
+                    ))
                     if (error != null) resetInternalCapture(error)
                 }
                 if (ProjectionService.projection != null) startInternal()
