@@ -25,7 +25,7 @@ import android.util.Log
  * Full-screen passes use a single oversized triangle generated from
  * `gl_VertexID` (no VBO/VAO needed).
  */
-class PostProcessor {
+class PostProcessor(private val bloomThreshold: Float = 0.68f) {
 
     private var sceneFbo = 0
     private var sceneTex = 0
@@ -208,7 +208,7 @@ class PostProcessor {
         GLES20.glUseProgram(brightProg)
         GLES20.glUniform2f(uUvScaleBright, scaleX, scaleY)
         bindTex(0, sceneTex, uBrightTex)
-        GLES20.glUniform1f(uThreshold, BLOOM_THRESHOLD)
+        GLES20.glUniform1f(uThreshold, bloomThreshold)
         drawTriangle()
 
         GLES20.glUseProgram(blurProg)
@@ -298,7 +298,6 @@ class PostProcessor {
 
     companion object {
         private const val TAG = "PostProcessor"
-        private const val BLOOM_THRESHOLD = 0.68f   // only the brightest cores bloom (tight halo)
         private const val BLUR_PASSES = 2           // H+V iterations (wider, softer glow)
 
         // Full-screen triangle from gl_VertexID — no attributes/VBO.

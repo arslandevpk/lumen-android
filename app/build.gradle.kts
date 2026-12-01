@@ -30,7 +30,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_shared"
-                targets += "lumen_milkdrop"
+                targets += listOf("lumen_milkdrop", "lumen_mic")
             }
         }
     }
@@ -51,6 +51,7 @@ android {
 
     buildFeatures {
         compose = true
+        prefab = true
         buildConfig = true
     }
 
@@ -62,6 +63,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.oboe:oboe:1.10.0")
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("org.tukaani:xz:1.10")
     testImplementation("junit:junit:4.13.2")

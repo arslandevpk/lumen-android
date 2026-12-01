@@ -57,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,6 +120,12 @@ fun VisualizerScreen(
     onSeek: (Float) -> Unit,
     onFullscreen: () -> Unit,
     onDisplayRate: (Float, Boolean) -> Unit,
+    hdrEnabled: Boolean,
+    hdrAvailable: Boolean,
+    hdrWideGamut: Boolean,
+    hdrGlow: HdrGlow,
+    onHdrGlow: (HdrGlow) -> Unit,
+    onHdrToggle: () -> Unit,
     onExportCaptureDiagnostics: () -> Unit,
     onFftSize: (Int) -> Unit,
     onDiagnosticsToggle: (Boolean, Map<String, String>, Boolean) -> Unit,
@@ -134,6 +141,7 @@ fun VisualizerScreen(
     var sensitivityStep by rememberSaveable { mutableStateOf(AudioResponse.NEUTRAL) }
     val sliderView = LocalView.current
     var showFft by remember { mutableStateOf(false) }
+    var confirmExynosHdr by remember { mutableStateOf(false) }
     var wheelOpen by rememberSaveable { mutableStateOf(false) }
 
     var intro by rememberSaveable { mutableStateOf(true) }
@@ -153,6 +161,19 @@ fun VisualizerScreen(
     val sensNow by rememberUpdatedState(AudioResponse.gain(sensitivityStep.toFloat()))
     val modeNow by rememberUpdatedState(mode)
     val diagnostics by DiagnosticsSession.status.collectAsState()
+    LaunchedEffect(diagnostics.state, mode, intro, hdrEnabled) {
+        if (DiagnosticsSession.isActive() && !intro && !mode.usesVeloRenderer) {
+            val projectM = mode == VizMode.REFLECTIONS
+            DiagnosticsSession.reportHdrOutput(mapOf(
+                "preset" to mode.name,
+                "renderer" to if (projectM) "projectm" else "compose-canvas",
+                "requested" to hdrEnabled.toString(),
+                "format" to "renderer_default_unmeasured",
+                "wideBufferSelected" to "unmeasured",
+            ))
+        }
+    }
+
     var frameTimeMs by remember { mutableStateOf(0L) }
 
     val theme: VizTheme = if (themeId == "custom") {
@@ -241,7 +262,7 @@ fun VisualizerScreen(
         when {
             intro -> LumenIntro(introElapsedMs, Modifier.fillMaxSize())
             mode == VizMode.REFLECTIONS -> MilkdropVisualizer(frame.milkdropAudio, visualizerModifier)
-            mode.usesVeloRenderer -> VeloParticleVisualizer(mode, frame, frameTimeMs, visualizerModifier)
+            mode.usesVeloRenderer -> VeloParticleVisualizer(mode, frame, frameTimeMs, visualizerModifier, hdrEnabled, hdrGlow)
             else -> VisualizerCanvas(frame, mode, theme, visualizerModifier)
         }
 
@@ -535,16 +556,66 @@ fun VisualizerScreen(
             }
         }
 
-        if (showFft) {
+        if (confirmExynosHdr) {
+            AlertDialog(
+                onDismissRequest = { confirmExynosHdr = false },
+                title = { Text("Enable HDR?") },
+                text = { Text("HDR output has caused flashing on some Exynos phones.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmExynosHdr = false
+                        onHdrToggle()
+                    }) { Text("Enable HDR") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmExynosHdr = false }) { Text("Cancel") }
+                },
+            )
+        }
+
+        if (showFft && !confirmExynosHdr) {
             val idx = AudioEngine.FFT_OPTIONS.indexOf(fftSize).coerceAtLeast(0)
             AlertDialog(
                 onDismissRequest = { showFft = false },
                 confirmButton = {
                     TextButton(onClick = { showFft = false }) { Text("Done", color = ACCENT) }
                 },
-                title = { Text("FFT size", color = FG, fontFamily = BODY) },
+                title = {
+                    val dialogWindow = (LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+                    SideEffect {
+                        dialogWindow?.colorMode = if (hdrEnabled && hdrWideGamut) {
+                            android.content.pm.ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
+                        } else android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("FFT size", color = FG, fontFamily = BODY)
+                        val labelColor = if (hdrEnabled && hdrWideGamut) {
+                            Color(0f, 0.85f, 0.72f, colorSpace = androidx.compose.ui.graphics.colorspace.ColorSpaces.DisplayP3)
+                        } else if (hdrEnabled) ACCENT else Color.White
+                        TextButton(onClick = {
+                            val hardware = android.os.Build.HARDWARE.lowercase()
+                            val exynos = android.os.Build.SOC_MANUFACTURER.equals("Samsung", ignoreCase = true) ||
+                                hardware.contains("exynos") || hardware.startsWith("s5e")
+                            if (!hdrEnabled && exynos) confirmExynosHdr = true else onHdrToggle()
+                        }, enabled = hdrAvailable) {
+                            Text(if (hdrAvailable) "HDR" else "HDR unavailable",
+                                color = if (hdrAvailable) labelColor else MUTED, fontFamily = BODY)
+                        }
+                    }
+                },
                 text = {
                     Column {
+                        if (hdrEnabled) {
+                            Text("Glow", color = FG, fontFamily = BODY)
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                                HdrGlow.entries.forEach { strength ->
+                                    TextButton(onClick = { onHdrGlow(strength) }) {
+                                        Text(strength.label, color = if (hdrGlow == strength) ACCENT else MUTED)
+                                    }
+                                }
+                            }
+                        }
                         val actual = frame.effectiveFftSize
                         Text("${actual ?: fftSize}", color = ACCENT,
                             fontFamily = FontFamily.Monospace, fontSize = 22.sp)

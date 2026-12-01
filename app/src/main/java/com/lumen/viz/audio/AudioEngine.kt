@@ -4,11 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.AudioTimestamp
 import android.media.MediaPlayer
-import android.media.MediaRecorder
 import android.media.audiofx.Visualizer
 import android.media.projection.MediaProjection
 import android.net.Uri
@@ -84,7 +84,6 @@ class AudioEngine(private val context: Context) {
         const val BARS = 48
         const val WAVE = 256
         val FFT_OPTIONS = intArrayOf(512, 1024, 2048)
-        private const val MIC_RATE = 44_100
         private const val INTERNAL_RATE = 48_000
         private const val TAG = "Lumen"
     }
@@ -114,6 +113,8 @@ class AudioEngine(private val context: Context) {
     @Volatile private var idle = false
 
     private var record: AudioRecord? = null
+    @Volatile private var micSampleRate = 48_000
+    @Volatile private var micReader: Thread? = null
     @Volatile private var captureChannelCount = 0
     @Volatile private var captureChannelMask = 0
     @Volatile private var captureEncoding = "unavailable"
@@ -143,7 +144,7 @@ class AudioEngine(private val context: Context) {
         return try {
             when (src) {
                 AudioSource.DEMO -> null
-                AudioSource.MIC -> { startRecord(buildMic()); null }
+                AudioSource.MIC -> { startMic(); null }
                 AudioSource.INTERNAL -> {
                     val proj: MediaProjection = ProjectionService.projection
                         ?: run {
@@ -172,6 +173,12 @@ class AudioEngine(private val context: Context) {
 
     fun stop() {
         running = false
+        val previousMicReader = micReader
+        micReader = null
+        previousMicReader?.interrupt()
+        if (previousMicReader != null && previousMicReader !== Thread.currentThread()) {
+            try { previousMicReader.join(250) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        }
         try { record?.stop() } catch (_: Exception) {}
         record?.release()
         record = null
@@ -253,7 +260,7 @@ class AudioEngine(private val context: Context) {
         val inputImplementation = when {
             idle -> "silence_substitution"
             source == AudioSource.MIC || source == AudioSource.INTERNAL ->
-                if (source == AudioSource.MIC) "Microphone_AudioRecord" else "AudioPlaybackCapture_AudioRecord"
+                if (source == AudioSource.MIC) "Microphone_Oboe" else "AudioPlaybackCapture_AudioRecord"
             source == AudioSource.FILE -> "android.media.audiofx.Visualizer_waveform"
             else -> "synthetic_demo"
         }
@@ -314,19 +321,20 @@ class AudioEngine(private val context: Context) {
         AudioSource.DEMO -> synthFrame(nowMs, sens)
         AudioSource.MIC, AudioSource.INTERNAL -> {
             val n = fftSize
-            val stereo = source == AudioSource.INTERNAL
+            val internal = source == AudioSource.INTERNAL
+            val stereo = captureChannelCount == 2
             val (left, right) = synchronized(lock) {
                 val count = min(n, latestSampleCount)
                 latestLeft.copyOf(count) to if (stereo) latestRight.copyOf(count) else null
             }
-            val rate = if (stereo) INTERNAL_RATE else MIC_RATE
+            val rate = if (internal) INTERNAL_RATE else micSampleRate
             val frame = signalFrame(left, right, rate.toFloat(), sens, n, milkdrop)
-            if (stereo && nowMs - lastInternalFrameDiagMs >= 3000L) {
+            if (internal && nowMs - lastInternalFrameDiagMs >= 3000L) {
                 lastInternalFrameDiagMs = nowMs
                 CaptureDiagnostics.info(
                     TAG,
                     "internal frame: input=AudioRecord, " +
-                        "samples=${mix?.size ?: left.size}, fft=${frame.effectiveFftSize}, " +
+                        "samples=${left.size}, fft=${frame.effectiveFftSize}, " +
                         "intensity=${frame.intensity}",
                 )
             }
@@ -340,13 +348,132 @@ class AudioEngine(private val context: Context) {
 
     // ---- sources ------------------------------------------------------------
 
-    @SuppressLint("MissingPermission")
-    private fun buildMic(): AudioRecord {
-        val min = AudioRecord.getMinBufferSize(MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        return AudioRecord(
-            MediaRecorder.AudioSource.MIC, MIC_RATE, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, maxOf(min, MAX_FFT * 4)
+    private fun startMic() {
+        // Keep Android's default route and try two channels before falling back to one.
+        val handle = OboeMicrophone.open(0, 2).takeIf { it != 0L } ?: OboeMicrophone.open(0, 1)
+        check(handle != 0L) { "Android could not open a microphone stream" }
+        try {
+            val format = OboeMicrophone.info(handle)
+            val (rate, channels, deviceId, burst, buffer) = format.toList()
+            micSampleRate = rate
+            captureChannelCount = channels
+            captureChannelMask = 0 // Oboe reports a channel count, not an AudioRecord input mask.
+            captureEncoding = "PCM_FLOAT"
+            val streamId = streamCounter.incrementAndGet()
+            val micFields = micStreamFields(streamId, rate, channels, deviceId, burst, buffer, format[5])
+            CaptureDiagnostics.info(TAG, "Oboe microphone: $micFields")
+            DiagnosticsSession.event("audio_stream_started", micFields)
+            running = true
+            micReader = Thread({
+                try {
+                    readMicrophone(handle, streamId, rate, channels, micFields)
+                } finally {
+                    OboeMicrophone.close(handle)
+                }
+            }, "lumen-oboe-reader").apply { isDaemon = true }
+            micReader!!.start()
+        } catch (error: Exception) {
+            OboeMicrophone.close(handle)
+            throw error
+        }
+    }
+
+    private fun micStreamFields(
+        streamId: Long, rate: Int, channels: Int, deviceId: Int, burst: Int, buffer: Int, sharing: Int,
+    ): Map<String, String> {
+        val physicalMics = runCatching {
+            context.getSystemService(AudioManager::class.java)?.microphones
+        }.getOrNull()
+        val builtInMics = physicalMics?.count {
+            it.location == android.media.MicrophoneInfo.LOCATION_MAINBODY ||
+                it.location == android.media.MicrophoneInfo.LOCATION_MAINBODY_MOVABLE
+        }
+        return mapOf(
+            "streamId" to streamId.toString(),
+            "source" to "MIC",
+            "implementation" to "Microphone_Oboe",
+            "sampleRateHz" to rate.toString(),
+            "configuredChannels" to channels.toString(),
+            "stereoStreamOpened" to (channels == 2).toString(),
+            "reportedPhysicalMicrophones" to (physicalMics?.size?.toString() ?: "unavailable"),
+            "reportedBuiltInMicrophones" to (builtInMics?.toString() ?: "unavailable"),
+            "physicalMicMapping" to "not_exposed_by_stream",
+            "routeDeviceId" to deviceId.toString(),
+            "framesPerBurst" to burst.toString(),
+            "bufferFrames" to buffer.toString(),
+            "sharingMode" to sharing.toString(),
+            "inputPresetRequested" to "Unprocessed",
+            "captureEncoding" to "PCM_FLOAT",
+            "diagnosticsWavEncoding" to "PCM_16BIT_quantized_from_float",
         )
+    }
+
+    private fun readMicrophone(
+        handle: Long, streamId: Long, rate: Int, channels: Int, micFields: Map<String, String>,
+    ) {
+        var nextDiagnosticsNs = 0L
+        val samples = FloatArray(FFT_OPTIONS.first() * channels)
+        while (running && micReader === Thread.currentThread()) {
+            val read = OboeMicrophone.read(handle, samples)
+            if (!running || micReader !== Thread.currentThread()) return
+            val now = System.nanoTime()
+            if (now >= nextDiagnosticsNs && DiagnosticsSession.isActive()) {
+                DiagnosticsSession.event("microphone_input_observed", micFields)
+                nextDiagnosticsNs = now + 1_000_000_000L
+            }
+            val dropped = OboeMicrophone.takeDroppedFrames(handle)
+            if (dropped > 0) {
+                synchronized(lock) {
+                    if (!running || micReader !== Thread.currentThread()) return
+                    sampleCounter.addAndGet(dropped)
+                    latestSampleCount = 0
+                }
+                DiagnosticsSession.event("microphone_ring_overrun", mapOf(
+                    "streamId" to streamId.toString(), "droppedFrames" to dropped.toString(),
+                ))
+            }
+            if (read < 0) {
+                DiagnosticsSession.event("audio_read_error", mapOf(
+                    "streamId" to streamId.toString(), "source" to "MIC", "readResult" to read.toString(),
+                ))
+                synchronized(lock) {
+                    if (micReader === Thread.currentThread()) latestSampleCount = 0
+                }
+                onStatus?.invoke("Microphone capture stopped. Toggle the mic to retry.")
+                return
+            }
+            if (read == 0) {
+                try { Thread.sleep(2) } catch (_: InterruptedException) { return }
+                continue
+            }
+            val frames = read / channels
+            val endId = synchronized(lock) {
+                if (!running || micReader !== Thread.currentThread()) return
+                val retained = min(latestSampleCount, fftSize - frames).coerceAtLeast(0)
+                latestLeft.copyInto(latestLeft, 0, latestSampleCount - retained, latestSampleCount)
+                latestRight.copyInto(latestRight, 0, latestSampleCount - retained, latestSampleCount)
+                for (i in 0 until frames) {
+                    latestLeft[retained + i] = samples[i * channels]
+                    latestRight[retained + i] = if (channels == 2) samples[i * channels + 1] else samples[i]
+                }
+                latestSampleCount = retained + frames
+                sampleCounter.addAndGet(frames.toLong()).also { end ->
+                    latestSampleStartId = end - latestSampleCount
+                    latestSampleEndId = end
+                    latestSampleCaptureNs = System.nanoTime()
+                }
+            }
+            if (DiagnosticsSession.isActive()) {
+                // The existing diagnostics WAV schema stores PCM16. Rendering uses the original floats.
+                val pcm = ShortArray(read) { i ->
+                    (samples[i].coerceIn(-1f, 1f) * 32768).roundToInt().coerceIn(-32768, 32767).toShort()
+                }
+                DiagnosticsSession.recordAudioRead(
+                    streamId, "MIC", endId - frames, endId, rate, channels, 0,
+                    AudioFormat.ENCODING_PCM_16BIT, read, pcm,
+                )
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -408,8 +535,8 @@ class AudioEngine(private val context: Context) {
             DiagnosticsSession.event("audio_stream_started", mapOf(
                 "streamId" to streamId.toString(),
                 "source" to source.name,
-                "implementation" to if (internal) "AudioPlaybackCapture_AudioRecord" else "Microphone_AudioRecord",
-                "requestedSampleRateHz" to (if (internal) INTERNAL_RATE else MIC_RATE).toString(),
+                "implementation" to if (internal) "AudioPlaybackCapture_AudioRecord" else "Microphone_Oboe",
+                "requestedSampleRateHz" to INTERNAL_RATE.toString(),
                 "configuredSampleRateHz" to rec.format.sampleRate.toString(),
                 "configuredChannels" to ch.toString(),
                 "channelMask" to rec.format.channelMask.toString(),

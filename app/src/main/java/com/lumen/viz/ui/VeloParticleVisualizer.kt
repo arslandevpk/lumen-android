@@ -44,23 +44,31 @@ import com.lumen.viz.ui.velo.SlipstreamScene
 import com.lumen.viz.ui.velo.StarscapeScene
 import com.lumen.viz.ui.velo.StrangeAttractorScene
 import java.util.concurrent.atomic.AtomicReference
+import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLContext
 import javax.microedition.khronos.opengles.GL10
 
 @Composable
-internal fun VeloParticleVisualizer(mode: VizMode, frame: Frame, frameTimeMs: Long, modifier: Modifier) {
-    VeloParticleSurface(mode, frame, frameTimeMs, modifier)
+internal fun VeloParticleVisualizer(
+    mode: VizMode, frame: Frame, frameTimeMs: Long, modifier: Modifier,
+    hdrEnabled: Boolean, hdrGlow: HdrGlow,
+) {
+    VeloParticleSurface(mode, frame, frameTimeMs, modifier, hdrEnabled, hdrGlow)
 }
 
 @Composable
-internal fun VeloParticleSurface(mode: VizMode?, frame: Frame?, frameTimeMs: Long, modifier: Modifier) {
-    key(mode) {
+internal fun VeloParticleSurface(
+    mode: VizMode?, frame: Frame?, frameTimeMs: Long, modifier: Modifier,
+    hdrEnabled: Boolean = false, hdrGlow: HdrGlow = HdrGlow.OFF,
+) {
+    key(mode, hdrEnabled) {
         var failed by remember { mutableStateOf(false) }
         Box(modifier, contentAlignment = Alignment.Center) {
             AndroidView(
-                factory = { context -> VeloParticleView(context, mode) { failed = true } },
+                factory = { context -> VeloParticleView(context, mode, hdrEnabled) { failed = true } },
                 modifier = Modifier.fillMaxSize(),
-                update = { it.submit(frame, frameTimeMs) },
+                update = { it.submit(frame, frameTimeMs, hdrGlow) },
             )
             if (failed) Text("Could not start the particle renderer.", color = Color.White)
         }
@@ -80,6 +88,7 @@ private const val VELO_MONO_TINT_B = 0.7f
 private class VeloParticleView(
     context: Context,
     private val mode: VizMode?,
+    private val hdrEnabled: Boolean,
     private val onFailure: () -> Unit,
 ) : GLSurfaceView(context), DefaultLifecycleObserver {
     private data class Input(
@@ -112,6 +121,7 @@ private class VeloParticleView(
 
     init {
         setEGLContextClientVersion(3)
+        if (mode != null) setEGLConfigChooser(HdrSurfaceConfig(hdrEnabled))
         setRenderer(ParticleRenderer())
         renderMode = RENDERMODE_WHEN_DIRTY
     }
@@ -127,7 +137,10 @@ private class VeloParticleView(
         }
     }
 
-    fun submit(frame: Frame?, timeMs: Long) {
+    @Volatile private var glow = HdrGlow.OFF
+
+    fun submit(frame: Frame?, timeMs: Long, hdrGlow: HdrGlow) {
+        glow = hdrGlow
         if (mode == null) {
             val now = System.nanoTime()
             if (nextIntroFrameNs != 0L && now + 1_000_000L < nextIntroFrameNs) return
@@ -212,7 +225,7 @@ private class VeloParticleView(
         private lateinit var scene: com.lumen.viz.ui.velo.GlScene
         private val introScene = if (mode == null) IntroLogoScene() else null
         private val label = mode?.label ?: "Lumen intro"
-        private val postProcessor = PostProcessor()
+        private val postProcessor = PostProcessor(if (hdrEnabled) 0.82f else 0.68f)
         private var startMs: Long? = null
         private var ready = false
         private var reportedFrame = false
@@ -221,7 +234,28 @@ private class VeloParticleView(
         private var renderedFrames = 0L
         private var lastConsumedFrameId = -1L
 
+        private var hdrFormat = "unobserved"
+        private var reportedHdrSession: String? = null
+        private var reportedHdrGlow: HdrGlow? = null
+
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+            hdrFormat = "unobserved"
+            reportedHdrSession = null
+            if (config != null) {
+                val egl = EGLContext.getEGL() as EGL10
+                val display = egl.eglGetCurrentDisplay()
+                val value = IntArray(1)
+                if (egl.eglGetConfigAttrib(display, config, EGL10.EGL_RED_SIZE, value)) {
+                    hdrFormat = when (value[0]) {
+                        16 -> if (egl.eglGetConfigAttrib(display, config, 0x3339, value) && value[0] == 0x333B) {
+                            "FP16"
+                        } else "16_bit_component_type_unverified"
+                        10 -> "RGBA1010102"
+                        8 -> "RGBA8888_SDR"
+                        else -> "${value[0]}_bit"
+                    }
+                }
+            }
             startMs = null
             reportedFrame = false
             PcmTransient.reset()
@@ -285,7 +319,10 @@ private class VeloParticleView(
                 val input = latest.get()
                 val first = startMs ?: input.timeMs.also { startMs = it }
                 val timeSec = (input.timeMs - first).coerceAtLeast(0L) / 1000f
-                if (postProcessor.isReady) {
+                val glowIntensity = glow.intensity
+                val usePost = postProcessor.isReady &&
+                    (!hdrEnabled || (glowIntensity > 0f && !scene.bypassPostProcessing))
+                if (usePost) {
                     postProcessor.beginScene()
                 } else {
                     GLES20.glViewport(0, 0, width, height)
@@ -380,7 +417,14 @@ private class VeloParticleView(
                     ))
                     lastConsumedFrameId = input.analysisFrameId
                     scene.draw(audio, timeSec, 1f)
-                    if (postProcessor.isReady) {
+                    if (usePost && hdrEnabled) {
+                        val punch = if (sceneMode.usesVeloBeatPulse) BeatPulse.envelope else 0f
+                        postProcessor.present(
+                            (1f + punch * 1.8f) * glowIntensity,
+                            1f + punch * 0.3f,
+                            0f, 1f, 1f, 1f, 1f,
+                        )
+                    } else if (usePost) {
                         val isVeloMode = mode?.usesVeloRenderer == true
                         val useBeatProfile = mode?.usesVeloBeatPulse == true
                         val punch = if (useBeatProfile) BeatPulse.envelope else 0f
@@ -412,6 +456,21 @@ private class VeloParticleView(
                     Log.i("LumenParticles", "$label rendered its first frame")
                 }
                 renderedFrames++
+                val hdrSession = DiagnosticsSession.activeSessionId()
+                if (hdrSession != null && (hdrSession != reportedHdrSession || glow != reportedHdrGlow)) {
+                    val observedGlow = glow
+                    DiagnosticsSession.reportHdrOutput(mapOf(
+                        "preset" to (mode?.name ?: "INTRO"),
+                        "renderer" to "velo-opengl",
+                        "requested" to hdrEnabled.toString(),
+                        "format" to hdrFormat,
+                        "wideBufferSelected" to (hdrFormat == "FP16" || hdrFormat == "RGBA1010102").toString(),
+                        "surfaceColorSpace" to "driver_default",
+                        "glow" to if (hdrEnabled) observedGlow.name else "lumen_sdr",
+                    ))
+                    reportedHdrSession = hdrSession
+                    reportedHdrGlow = observedGlow
+                }
                 if (diagnosticsActive) {
                     DiagnosticsSession.recordRender(
                         input.analysisFrameId, mode?.name ?: "INTRO", "velo-opengl",

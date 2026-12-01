@@ -19,3 +19,8 @@ add_library(lumen_milkdrop SHARED MilkdropBridge.cpp)
 set_target_properties(lumen_milkdrop PROPERTIES DEBUG_POSTFIX "")
 target_compile_features(lumen_milkdrop PRIVATE cxx_std_17)
 target_link_libraries(lumen_milkdrop PRIVATE projectM GLESv3 log)
+
+find_package(oboe REQUIRED CONFIG)
+add_library(lumen_mic SHARED MicrophoneBridge.cpp)
+target_compile_features(lumen_mic PRIVATE cxx_std_17)
+target_link_libraries(lumen_mic PRIVATE oboe::oboe)

@@ -22,6 +22,7 @@ import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import org.apache.commons.compress.archivers.sevenz.SevenZMethod
@@ -59,6 +60,15 @@ object DiagnosticsSession {
     private val active = AtomicReference<Session?>(null)
 
     fun isActive(): Boolean = active.get()?.accepting == true
+    internal fun activeSessionId(): String? = active.get()?.takeIf { it.accepting }?.id
+
+    internal fun reportHdrOutput(fields: Map<String, String>) {
+        val session = active.get() ?: return
+        synchronized(session) {
+            if (session.accepting && session.hdrOutputs.add(fields)) event("hdr_output_observed", fields)
+        }
+    }
+
     fun isCapturedAudioEnabled(): Boolean = active.get()?.includeCapturedAudio == true
     private data class Session(
         val id: String,
@@ -75,6 +85,7 @@ object DiagnosticsSession {
         val gaps: CopyOnWriteArrayList<String> = CopyOnWriteArrayList(),
         val audioGaps: ConcurrentLinkedQueue<JSONObject> = ConcurrentLinkedQueue(),
         val audioGapCount: AtomicLong = AtomicLong(),
+        val hdrOutputs: CopyOnWriteArraySet<Map<String, String>> = CopyOnWriteArraySet(),
         @Volatile var audioFailure: String? = null,
         @Volatile var accepting: Boolean = true,
         @Volatile var videoStarted: Boolean = false,
@@ -613,6 +624,10 @@ object DiagnosticsSession {
                 .put("capturedAudioGapCount", session.audioGapCount.get())
                 .put("capturedAudioGapDetailsWritten", session.audioGaps.size)
                 .put("visualEvidence", visualEvidence)
+                .put("hdrOutput", JSONObject()
+                    .put("requestedAtStart", session.initialState["hdrRequested"]?.toBooleanStrictOrNull() ?: JSONObject.NULL)
+                    .put("observations", JSONArray(session.hdrOutputs.map { JSONObject(it) }))
+                    .put("displayPresentationVerified", false))
                 .put("videoMissingReason", statusReason ?: JSONObject.NULL)
                 .put("droppedQueuedRecords", session.dropped.get())
                 .put("gaps", JSONArray(session.gaps))
@@ -650,6 +665,8 @@ object DiagnosticsSession {
                     "Preset switches logged: ${visualEvidence.optInt("presetSwitchEvents")}\n" +
                     "Transition screenshots: ${visualEvidence.optInt("transitionScreenshots")}\n" +
                     "Audio/visible correlations: ${visualEvidence.optInt("correlationsComputed")}\n" +
+                    "HDR render paths: ${session.hdrOutputs.joinToString { "${it["preset"]}=${it["format"]}" }.ifEmpty { "unobserved" }}\n" +
+                    "HDR display presentation: unverified\n" +
                     "Evidence coverage and limitations are listed in summary.json.\n",
             )
             writeManifest(session, statusReason, capturedAudioBytes, audioSegmentIndex)

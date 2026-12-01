@@ -31,6 +31,7 @@ import com.lumen.viz.audio.ProjectionService
 import com.lumen.viz.diagnostics.DiagnosticsSession
 import com.lumen.viz.diagnostics.DiagnosticsState
 import com.lumen.viz.model.AudioSource
+import com.lumen.viz.ui.HdrGlow
 import com.lumen.viz.ui.VisualizerScreen
 import java.io.File
 import java.io.IOException
@@ -61,6 +62,10 @@ class MainActivity : ComponentActivity() {
     private var fileUri: Uri? = null
     private var fullscreen by mutableStateOf(false)
     private var fftSize by mutableStateOf(1024)
+    private var hdrEnabled by mutableStateOf(false)
+    private var hdrAvailable by mutableStateOf(false)
+    private var hdrWideGamut by mutableStateOf(false)
+    private var hdrGlow by mutableStateOf(HdrGlow.OFF)
     private var pending: AudioSource? = null
     private var pendingProjectionAction: (() -> Unit)? = null
     private var captureCallbackPending = false
@@ -217,6 +222,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val preferences = getPreferences(MODE_PRIVATE)
+        hdrEnabled = preferences.getBoolean("visualizer_hdr", false)
+        hdrGlow = HdrGlow.entries.firstOrNull { it.name == preferences.getString("hdr_glow", null) } ?: HdrGlow.OFF
+        applyHdrDisplay()
         pickDisplayMode(90f, useVeloRefreshPolicy = false)
         engine = AudioEngine(applicationContext)
         engine.onStatus = { msg -> runOnUiThread { error = msg } }
@@ -250,6 +259,20 @@ class MainActivity : ComponentActivity() {
                     },
                     onFullscreen = ::toggleFullscreen,
                     onDisplayRate = ::pickDisplayMode,
+                    hdrEnabled = hdrEnabled && hdrAvailable,
+                    hdrAvailable = hdrAvailable,
+                    hdrWideGamut = hdrWideGamut,
+                    hdrGlow = hdrGlow,
+                    onHdrGlow = { glow ->
+                        hdrGlow = glow
+                        getPreferences(MODE_PRIVATE).edit().putString("hdr_glow", glow.name).apply()
+                        DiagnosticsSession.event("hdr_glow_changed", mapOf("strength" to glow.name))
+                    },
+                    onHdrToggle = {
+                        hdrEnabled = !hdrEnabled
+                        getPreferences(MODE_PRIVATE).edit().putBoolean("visualizer_hdr", hdrEnabled).apply()
+                        applyHdrDisplay()
+                    },
                     onExportCaptureDiagnostics = ::exportCaptureDiagnostics,
                     onFftSize = { n ->
                         fftSize = n
@@ -273,6 +296,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyHdrDisplay()
         applyFullscreen()
         DiagnosticsSession.event("app_resumed")
         // Re-establish audio after the app was away, keeping the same source.
@@ -355,7 +379,10 @@ class MainActivity : ComponentActivity() {
         includeCapturedAudio: Boolean,
     ) {
         if (enabled) {
-            if (!DiagnosticsSession.start(this, initialState, includeCapturedAudio)) {
+            if (!DiagnosticsSession.start(this, initialState + mapOf(
+                "hdrRequested" to (hdrEnabled && hdrAvailable).toString(),
+                "hdrGlow" to hdrGlow.name,
+            ), includeCapturedAudio)) {
                 error = DiagnosticsSession.status.value.message
                 return
             }
@@ -431,6 +458,27 @@ class MainActivity : ComponentActivity() {
             "activeModeIdObserved" to d.mode.modeId.toString(),
             "activeRefreshRateObservedHz" to d.refreshRate.toString(),
             "measurement" to "Display API; request may not be honored",
+        ))
+    }
+
+    private fun applyHdrDisplay() {
+        val screen = display
+        hdrAvailable = screen?.isHdr == true
+        hdrWideGamut = screen?.preferredWideGamutColorSpace ==
+            android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.DISPLAY_P3)
+        val useHdr = hdrEnabled && hdrAvailable
+        window.colorMode = if (useHdr && android.os.Build.VERSION.SDK_INT >= 33) android.content.pm.ActivityInfo.COLOR_MODE_HDR else
+            android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT
+        val attributes = window.attributes
+        attributes.screenBrightness = if (useHdr) 1f else
+            android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = attributes
+        if (android.os.Build.VERSION.SDK_INT >= 35) window.setDesiredHdrHeadroom(if (useHdr) 0f else 1f)
+        DiagnosticsSession.event("hdr_display_requested", mapOf(
+            "enabled" to useHdr.toString(),
+            "glow" to hdrGlow.name,
+            "displayHdrTypes" to (screen?.hdrCapabilities?.supportedHdrTypes ?: intArrayOf()).joinToString(","),
+            "preferredWideGamut" to (screen?.preferredWideGamutColorSpace?.name ?: "unavailable"),
         ))
     }
 

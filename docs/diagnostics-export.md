@@ -28,3 +28,17 @@ The top-level export `status` remains `partial` because schema version 2 does no
 GPU duration, presentation/vsync timestamps, first encoded-frame arrival, calibrated encoder PTS mapping, perceptual A/V matching, full setting-generation propagation, and process-death recovery are not implemented in schema version 2. A denied/revoked screen-capture permission, encoder error, queue overflow, captured-audio size/storage limit, or log cap is retained as a partial export/gap where the process remains alive. Full-display screen capture is disclosed in the in-app control and may include other apps when Lumen is backgrounded. Stereo metrics require AudioRecord stereo PCM; no on-device tone-fixture run is claimed.
 
 The analysis anchors the first video PTS to the return of MediaRecorder.start(). Audio and switch alignment are approximate because first-frame delay and drift are unmeasured. The correlation measures same-time association and does not measure response latency. See the visualEvidence section of summary.json for coverage and failures.
+
+## Checking microphone channels
+
+Use the existing microphone toggle and record a session. The microphone uses the default Android input route and requests stereo first. If the route rejects stereo, the app opens mono. The session's `microphone_input_observed` events report the built-in and total physical microphone counts Android lists, the opened stream's channel count, sample rate, route ID, mode, and buffer size. The inventory count is device-wide. The Oboe stream does not map its channels to physical microphones.
+
+Check that `configuredChannels` is 2 and that both channels contain signal in `audio-metrics.csv`. To distinguish two informative channels from a duplicated mono stream, test with a sound close to each mic position in turn and compare left/right RMS and correlation. Two samples that are consistently identical provide no evidence of independent capture.
+
+The renderer receives float PCM from Oboe. For microphone metrics and WAV export, diagnostics quantize those samples to PCM16 before analysis or gain. Playback-capture WAV still preserves the PCM16 values returned by Android's AudioRecord.
+
+## Checking HDR output
+
+The HDR label sits beside **FFT size**. HDR is off by default and the setting is saved locally. On supported displays, enabling it requests Android HDR window mode and peak brightness. Velo-based OpenGL presets request Velo’s EGL format order (FP16, 10-bit, then 8-bit). Their window surface uses the driver’s default color space. The selectable glow levels are Off, Subtle, Standard, and Intense, with Off as the default. Exynos devices require an explicit confirmation before enabling HDR. The selected buffer format alone does not establish HDR presentation. Compose Canvas and projectM still use their existing output surfaces.
+
+The session summary and `hdr_output_observed` events report the requested state, the selected EGL format, and glow for each observed Velo renderer preset. Canvas and projectM report their default paths with EGL format unmeasured. The summary distinguishes wide-buffer selection from verified HDR presentation. An HDR-capable phone is needed to verify actual presentation because a session recording can have different display characteristics.
