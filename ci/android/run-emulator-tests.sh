@@ -117,7 +117,16 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
         raise SystemExit("Expected a standalone APK with ARM64 native libraries.")
 CHECK_APK
 echo "Installing the SHA-256 verified Lumen APK."
-adb install -r "$apk_path"
+for attempt in {1..3}; do
+    if timeout 900 adb install --no-streaming -r "$apk_path"; then
+        break
+    fi
+    if (( attempt == 3 )); then
+        echo "::error::Could not install the verified Lumen APK after three attempts."
+        exit 1
+    fi
+    sleep 20
+done
 adb shell pm path com.lumen.viz | grep -F 'package:'
 adb shell pm grant com.lumen.viz android.permission.RECORD_AUDIO
 
@@ -173,7 +182,7 @@ wait "$pulse_pid" 2>/dev/null || true
 pulse_pid=
 
 adb shell am force-stop com.lumen.viz
-adb install -r "$player_dir/testplayer-debug.apk"
+timeout 600 adb install --no-streaming -r "$player_dir/testplayer-debug.apk"
 adb shell am start -W -n com.lumen.testplayer/.MainActivity
 run_phase capture || capture_status=$?
 
