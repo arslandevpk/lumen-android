@@ -61,11 +61,19 @@ if [[ "$acceleration" == off ]]; then
 fi
 deadline=$((SECONDS + boot_timeout))
 next_status=$((SECONDS + 60))
+watchdog_adjusted=false
 while [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" != 1 ]]; do
     if ! kill -0 "$emulator_pid" 2>/dev/null || (( SECONDS >= deadline )); then
         echo "::error::API $API_LEVEL ARM64 emulator did not boot (acceleration=$acceleration)."
         tail -80 artifacts/emulator.log
         exit 1
+    fi
+    if [[ "$acceleration" == off && "$watchdog_adjusted" == false ]]; then
+        if timeout 10 adb shell settings put global watchdog_timeout_millis 300000 2>/dev/null &&
+            [[ "$(timeout 8 adb shell settings get global watchdog_timeout_millis 2>/dev/null | tr -d '\r' || true)" == 300000 ]]; then
+            watchdog_adjusted=true
+            echo "Applied five-minute Android watchdog grace period for software emulation."
+        fi
     fi
     if (( SECONDS >= next_status )); then
         printf 'Waiting for ARM64 Android boot (%ss remaining)\n' "$((deadline - SECONDS))"
