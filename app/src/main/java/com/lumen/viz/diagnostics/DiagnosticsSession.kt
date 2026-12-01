@@ -1,6 +1,13 @@
 package com.lumen.viz.diagnostics
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.media.AudioFormat
 import android.os.Build
 import android.os.StatFs
@@ -17,9 +24,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import java.util.zip.Deflater
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
+import org.apache.commons.compress.archivers.sevenz.SevenZMethod
+import org.apache.commons.compress.archivers.sevenz.SevenZMethodConfiguration
+import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
+import org.tukaani.xz.LZMA2Options
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -142,7 +150,46 @@ object DiagnosticsSession {
             "initialState" to JSONObject(initialState).toString(),
             "includeCapturedAudio" to includeCapturedAudio.toString(),
         ))
+        sampleDeviceTelemetry(context.applicationContext, session)
         return true
+    }
+
+    private fun sampleDeviceTelemetry(context: Context, session: Session) {
+        val handler = Handler(Looper.getMainLooper())
+        val audio = context.getSystemService(AudioManager::class.java)
+        val power = context.getSystemService(PowerManager::class.java)
+        val battery = context.getSystemService(BatteryManager::class.java)
+        val sampler = object : Runnable {
+            override fun run() {
+                if (active.get() !== session || !session.accepting) return
+                runCatching {
+                    val state = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    val fields = mutableMapOf<String, String>()
+                    power?.let {
+                        fields["thermalStatus"] = it.currentThermalStatus.toString()
+                        fields["powerSaveMode"] = it.isPowerSaveMode.toString()
+                    }
+                    audio?.let {
+                        fields["mediaVolumeIndex"] = it.getStreamVolume(AudioManager.STREAM_MUSIC).toString()
+                        fields["mediaVolumeMax"] = it.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toString()
+                        fields["observedOutputDeviceTypes"] = it.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                            .joinToString(",") { device -> device.type.toString() }
+                    }
+                    if (state?.hasExtra(BatteryManager.EXTRA_TEMPERATURE) == true) {
+                        fields["batteryTemperatureDeciC"] = state.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0).toString()
+                    }
+                    if (state?.hasExtra(BatteryManager.EXTRA_VOLTAGE) == true) {
+                        fields["batteryVoltageMv"] = state.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0).toString()
+                    }
+                    battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+                        ?.takeUnless { it == Int.MIN_VALUE }
+                        ?.let { fields["batteryCurrentUa"] = it.toString() }
+                    event("device_telemetry", fields)
+                }.onFailure { event("device_telemetry_unavailable", mapOf("reason" to it.javaClass.simpleName)) }
+                handler.postDelayed(this, 2_000)
+            }
+        }
+        handler.post(sampler)
     }
 
     fun permissionPending() {
@@ -542,8 +589,13 @@ object DiagnosticsSession {
             statusFlow.value = DiagnosticsStatus(DiagnosticsState.SAVING, message = "Analyzing screen frames…")
             val visualEvidence = VisualEvidence.analyzeForExport(
                 session.directory, session.videoStartNs, session.initialState["preset"] ?: "unknown",
-            )
-            statusFlow.value = DiagnosticsStatus(DiagnosticsState.SAVING, message = "Packaging the session ZIP…")
+            ) { processed, total ->
+                val current = statusFlow.value
+                if (current.state == DiagnosticsState.SAVING && current.message?.startsWith("Analyzing") == true) {
+                    statusFlow.compareAndSet(current, current.copy(message = "Analyzing screen frames: $processed / $total"))
+                }
+            }
+            statusFlow.value = DiagnosticsStatus(DiagnosticsState.SAVING, message = "Checking session files…")
             val summary = JSONObject()
                 .put("schemaVersion", SCHEMA_VERSION)
                 .put("sessionId", session.id)
@@ -582,7 +634,7 @@ object DiagnosticsSession {
                     } else "FILE and DEMO sources do not expose AudioRecord PCM for WAV export.",
                     "Renderer consumption is observed at the implemented application/native call sites only.",
                     "Stereo tone metrics require an active 400 Hz left / 800 Hz right fixture; no on-device fixture run is claimed.",
-                    "Thermal, power, and route-specific volume data are not yet sampled.",
+                    "Battery current is device-wide. Active playback-route volume and app-specific power are not measured.",
                     "Clock calibration uncertainty has not been empirically measured.",
                 )))
             File(session.directory, "summary.json").writeText(summary.toString(2))
@@ -601,31 +653,54 @@ object DiagnosticsSession {
                     "Evidence coverage and limitations are listed in summary.json.\n",
             )
             writeManifest(session, statusReason, capturedAudioBytes, audioSegmentIndex)
-            val zip = File(session.directory.parentFile, "${session.id}.zip")
-            val temporaryZip = File(session.directory.parentFile, "${session.id}.zip.tmp")
+            val archive = File(session.directory.parentFile, "${session.id}.7z")
+            val temporaryArchive = File(session.directory.parentFile, "${session.id}.7z.tmp")
             val estimatedBytes = session.directory.walkTopDown().filter(File::isFile).sumOf { it.length() }
             val availableBytes = StatFs(session.directory.parentFile!!.absolutePath).availableBytes
             if (availableBytes < estimatedBytes + 8L * 1024 * 1024) {
                 throw java.io.IOException("Not enough free storage to package the session; source files were retained.")
             }
-            ZipOutputStream(FileOutputStream(temporaryZip)).use { output ->
-                output.setLevel(Deflater.BEST_SPEED)
+            val lzma2 = SevenZMethodConfiguration(
+                SevenZMethod.LZMA2, LZMA2Options(7).apply { dictSize = 8 * 1024 * 1024 },
+            )
+            val copy = SevenZMethodConfiguration(SevenZMethod.COPY)
+            val storedExtensions = setOf("mp4", "jpg")
+            val buffer = ByteArray(64 * 1024)
+            var archivedBytes = 0L
+            var reportedPercent = 0
+            statusFlow.value = DiagnosticsStatus(DiagnosticsState.SAVING, message = "Compressing session archive: 0%")
+            SevenZOutputFile(temporaryArchive).use { output ->
                 session.directory.walkTopDown().filter(File::isFile).forEach { file ->
                     val name = file.relativeTo(session.directory).invariantSeparatorsPath
-                    output.putNextEntry(ZipEntry(name))
-                    file.inputStream().use { it.copyTo(output) }
-                    output.closeEntry()
+                    val entry = output.createArchiveEntry(file, name)
+                    entry.setContentMethods(listOf(if (file.extension in storedExtensions) copy else lzma2))
+                    output.putArchiveEntry(entry)
+                    file.inputStream().buffered().use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            archivedBytes += read
+                            val percent = (100 * archivedBytes / estimatedBytes.coerceAtLeast(1)).toInt().coerceAtMost(99)
+                            if (percent > reportedPercent) {
+                                reportedPercent = percent
+                                statusFlow.value = DiagnosticsStatus(DiagnosticsState.SAVING, message = "Compressing session archive: $percent%")
+                            }
+                        }
+                    }
+                    output.closeArchiveEntry()
                 }
             }
-            if (!temporaryZip.renameTo(zip)) {
-                temporaryZip.delete()
-                throw java.io.IOException("Could not finalize the session ZIP; source files were retained.")
+            statusFlow.value = DiagnosticsStatus(DiagnosticsState.SAVING, message = "Finishing the archive…")
+            if (!temporaryArchive.renameTo(archive)) {
+                temporaryArchive.delete()
+                throw java.io.IOException("Could not finalize the session 7z archive; source files were retained.")
             }
             statusFlow.value = DiagnosticsStatus(
                 DiagnosticsState.SAVED,
-                export = zip,
+                export = archive,
                 message = if (captureComplete && !visualEvidence.has("reason") && !visualEvidence.optBoolean("analysisTimeLimitReached")) {
-                    "Session ZIP saved."
+                    "Session 7z archive saved."
                 } else
                     "Session saved with partial or missing evidence; see summary.json.",
             )
@@ -638,7 +713,7 @@ object DiagnosticsSession {
             }
             session.queue.clear()
             session.queue.offer(Item.Finish)
-            File(session.directory.parentFile, "${session.id}.zip.tmp").delete()
+            File(session.directory.parentFile, "${session.id}.7z.tmp").delete()
             fail(session, "Could not finalize diagnostics ZIP: ${e.message ?: e.javaClass.simpleName}")
         }
     }

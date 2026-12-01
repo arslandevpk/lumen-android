@@ -349,7 +349,7 @@ fun VisualizerScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("Include captured audio", color = FG, fontFamily = BODY, fontSize = 13.sp)
-                        Text("Opt-in raw PCM WAV in the session ZIP", color = SUBTLE, fontFamily = BODY, fontSize = 10.sp)
+                        Text("Opt-in raw PCM WAV in the session archive", color = SUBTLE, fontFamily = BODY, fontSize = 10.sp)
                     }
                     Switch(
                         checked = includeCapturedAudio,
@@ -376,7 +376,7 @@ fun VisualizerScreen(
                             DiagnosticsState.IDLE -> "Off"
                             DiagnosticsState.PERMISSION_PENDING -> "Permission pending"
                             DiagnosticsState.RECORDING -> "Recording session"
-                            DiagnosticsState.SAVING -> "Saving session ZIP"
+                            DiagnosticsState.SAVING -> "Saving session archive"
                             DiagnosticsState.SAVED -> diagnostics.export?.name ?: "Session saved"
                             DiagnosticsState.FAILED -> "Recording failed"
                         }

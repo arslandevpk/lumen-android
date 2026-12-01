@@ -25,7 +25,9 @@ internal object VisualEvidence {
     private data class Pairing(val audio: Double, val motion: Double)
     private data class Group(val epoch: Int, val preset: String, val stream: String, val source: String, val region: Int)
 
-    fun analyzeForExport(directory: File, videoStartNs: Long?, initialPreset: String): JSONObject {
+    fun analyzeForExport(
+        directory: File, videoStartNs: Long?, initialPreset: String, onProgress: (Int, Int) -> Unit,
+    ): JSONObject {
         if (videoStartNs == null || !File(directory, "recording.mp4").isFile) {
             return JSONObject().put("reason", "Screen video unavailable")
         }
@@ -38,7 +40,7 @@ internal object VisualEvidence {
         val worker = Thread({
             try {
                 check(staging.mkdir()) { "Could not create visual analysis workspace" }
-                val evidence = analyze(directory, staging, videoStartNs, initialPreset)
+                val evidence = analyze(directory, staging, videoStartNs, initialPreset, onProgress)
                 if (!result.complete(evidence)) staging.deleteRecursively()
             } catch (error: Throwable) {
                 staging.deleteRecursively()
@@ -70,7 +72,9 @@ internal object VisualEvidence {
         }
     }
 
-    private fun analyze(directory: File, output: File, videoStartNs: Long, initialPreset: String): JSONObject {
+    private fun analyze(
+        directory: File, output: File, videoStartNs: Long, initialPreset: String, onProgress: (Int, Int) -> Unit,
+    ): JSONObject {
         val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(40)
         val video = File(directory, "recording.mp4")
         val switches = mutableListOf<Switch>()
@@ -109,11 +113,13 @@ internal object VisualEvidence {
             retriever.setDataSource(video.absolutePath)
             File(output, "visual-metrics.csv").bufferedWriter().use { csv ->
                 csv.appendLine("video_pts_us,estimated_monotonic_ns,preset_epoch,region,x0,y0,x1,y1,mean_luminance,motion_energy,fingerprint")
-                for (timestamp in pts.take(MAX_FRAMES)) {
+                val samples = pts.take(MAX_FRAMES)
+                for ((index, timestamp) in samples.withIndex()) {
                     if (Thread.currentThread().isInterrupted || System.nanoTime() >= deadlineNs) {
                         timeLimitReached = true
                         break
                     }
+                    if (index % 5 == 0) onProgress(index, samples.size)
                     val ns = videoStartNs + (timestamp - pts.first()) * 1000
                     while (switchIndex < switches.size && switches[switchIndex].ns <= ns) switchIndex++
                     while (matchedIndex + 1 < audio.size &&

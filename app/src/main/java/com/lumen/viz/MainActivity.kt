@@ -195,7 +195,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val saveDiagnosticsPicker = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip")
+        ActivityResultContracts.CreateDocument("application/x-7z-compressed")
     ) { uri ->
         val source = lastExport
         if (uri == null) return@registerForActivityResult
@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
                 contentResolver.openOutputStream(uri)?.use { output ->
                     source.inputStream().use { input -> input.copyTo(output) }
                 } ?: throw IOException("Could not open the selected destination")
-                runOnUiThread { Toast.makeText(this, "Diagnostics ZIP saved", Toast.LENGTH_SHORT).show() }
+                runOnUiThread { Toast.makeText(this, "Diagnostics archive saved", Toast.LENGTH_SHORT).show() }
             } catch (e: Exception) {
                 runOnUiThread { error = "Could not save diagnostics ZIP: ${e.message ?: e.javaClass.simpleName}" }
             }
@@ -413,7 +413,7 @@ class MainActivity : ComponentActivity() {
         lastExport = file
         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
         val send = Intent(Intent.ACTION_SEND)
-            .setType("application/zip")
+            .setType("application/x-7z-compressed")
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, "Share diagnostics session"))
