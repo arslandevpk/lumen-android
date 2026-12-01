@@ -40,7 +40,7 @@ printf '%s\n' "hw.lcd.width=$SCREEN_WIDTH" "hw.lcd.height=$SCREEN_HEIGHT" \
 cp "$config" artifacts/avd-config.ini
 
 # Host and guest ISA differ, so this experiment uses QEMU software CPU emulation.
-emulator -avd "$name" -port 5554 -accel off -memory "$RAM_MB" \
+"$ANDROID_HOME/emulator/emulator" -avd "$name" -port 5554 -accel off -memory "$RAM_MB" \
     -no-snapshot -no-window -gpu swiftshader_indirect -no-boot-anim -allow-host-audio \
     > artifacts/emulator.log 2>&1 &
 emulator_pid=$!
