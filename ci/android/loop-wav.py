@@ -1,4 +1,5 @@
 """Loop the exact input fixture into the host PulseAudio sink."""
+import os
 import sys
 import wave
 
@@ -14,4 +15,5 @@ with wave.open(sys.argv[1], "rb") as source:
                 sys.stdout.buffer.write(pcm)
                 sys.stdout.buffer.flush()
         except BrokenPipeError:
-            sys.stdout.close()
+            with open(os.devnull, "wb") as sink:
+                os.dup2(sink.fileno(), sys.stdout.fileno())
