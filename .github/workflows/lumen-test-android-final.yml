@@ -40,9 +40,9 @@ jobs:
         fps: [60, 90, 120]
     env:
       REFRESH_HZ: ${{ matrix.fps }}
-      # Latest successful APK-producing build on copilot/lumen-additions at setup time.
-      LUMEN_APK_URL: ${{ inputs.apk_url || vars.LUMEN_APK_URL || 'https://output.circle-artifacts.com/output/job/04f3b0ec-b153-45f6-9cd1-54260bfe2331/artifacts/0/app/build/outputs/apk/debug/app-debug.apk' }}
-      LUMEN_APK_SHA256: ${{ inputs.apk_sha256 || vars.LUMEN_APK_SHA256 }}
+      # Exact APK supplied for this test.
+      LUMEN_APK_URL: ${{ inputs.apk_url || vars.LUMEN_APK_URL || 'https://r2.eaglenet.asia/lumen-build-final.apk' }}
+      LUMEN_APK_SHA256: ${{ inputs.apk_sha256 || vars.LUMEN_APK_SHA256 || '5035234263dc7e496fc0d39cdbcd5cf6d594e3f6e898a1006cdda59f24980ef6' }}
     steps:
       - uses: actions/checkout@v4
 
