@@ -6,6 +6,8 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "lumen"
-include(":app")
-
-if (providers.gradleProperty("lumenEmulatorCi").orNull == "true") include(":testplayer")
+if (providers.gradleProperty("lumenEmulatorCi").orNull == "true") {
+    include(":testplayer")
+} else {
+    include(":app")
+}
