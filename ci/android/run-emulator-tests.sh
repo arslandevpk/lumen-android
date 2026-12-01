@@ -31,8 +31,9 @@ export PULSE_SOURCE=virtmic.monitor PULSE_SINK=guest_audio
 
 name="lumen_arm64_${REFRESH_HZ}hz"
 image="system-images;android-${API_LEVEL};google_apis;arm64-v8a"
-avdmanager create avd --force -n "$name" -k "$image" -d "$EMULATOR_PROFILE" <<< no
-config="${ANDROID_AVD_HOME:-$HOME/.android/avd}/$name.avd/config.ini"
+avd_path="${RUNNER_TEMP:?}/$name.avd"
+avdmanager create avd --force -n "$name" -p "$avd_path" -k "$image" -d "$EMULATOR_PROFILE" <<< no
+config="$avd_path/config.ini"
 sed -i -E '/^hw\.lcd\.(width|height|density|vsync)=/d' "$config"
 printf '%s\n' "hw.lcd.width=$SCREEN_WIDTH" "hw.lcd.height=$SCREEN_HEIGHT" \
     "hw.lcd.density=$SCREEN_DPI" "hw.lcd.vsync=$REFRESH_HZ" >> "$config"
@@ -70,6 +71,9 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 
+if [[ ! -s "$WAV_PATH" && -f ci/android/lumentest-audio.wav.gz ]]; then
+    gzip -dc ci/android/lumentest-audio.wav.gz > "$WAV_PATH"
+fi
 if [[ ! -s "$WAV_PATH" ]]; then
     echo "::error file=$WAV_PATH::The input WAV is required for both audio sweeps."
     exit 1
