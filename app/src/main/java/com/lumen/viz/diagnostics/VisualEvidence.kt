@@ -5,6 +5,10 @@ import android.media.MediaExtractor
 import android.media.MediaMetadataRetriever
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.CRC32
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -12,17 +16,63 @@ import kotlin.math.sqrt
 internal object VisualEvidence {
     private const val INTERVAL_US = 100_000L
     private const val MAX_FRAMES = 3600
-    private const val SCREENSHOT_TOLERANCE_NS = 70_000_000L
+    private const val SCREENSHOT_TOLERANCE_US = 300_000L
     private const val GRID = 3
+    private val workerBusy = AtomicBoolean()
 
     private data class Switch(val ns: Long, val preset: String)
     private data class Audio(val ns: Long, val stream: String, val source: String, val rms: Double)
     private data class Pairing(val audio: Double, val motion: Double)
     private data class Group(val epoch: Int, val preset: String, val stream: String, val source: String, val region: Int)
 
-    fun analyze(directory: File, videoStartNs: Long?, initialPreset: String): JSONObject {
+    fun analyzeForExport(directory: File, videoStartNs: Long?, initialPreset: String): JSONObject {
+        if (videoStartNs == null || !File(directory, "recording.mp4").isFile) {
+            return JSONObject().put("reason", "Screen video unavailable")
+        }
+        if (!workerBusy.compareAndSet(false, true)) {
+            return JSONObject().put("reason", "A previous screen decoder is still closing")
+        }
+        // Keep decoder outputs outside the session so ZIP creation can continue on timeout.
+        val staging = File(directory.parentFile, "${directory.name}.visual-work")
+        val result = CompletableFuture<JSONObject>()
+        val worker = Thread({
+            try {
+                check(staging.mkdir()) { "Could not create visual analysis workspace" }
+                val evidence = analyze(directory, staging, videoStartNs, initialPreset)
+                if (!result.complete(evidence)) staging.deleteRecursively()
+            } catch (error: Throwable) {
+                staging.deleteRecursively()
+                result.completeExceptionally(error)
+            } finally {
+                workerBusy.set(false)
+            }
+        }, "lumen-diagnostics-visual").apply {
+            isDaemon = true
+            start()
+        }
+        return try {
+            val evidence = result.get(55, TimeUnit.SECONDS)
+            staging.listFiles().orEmpty().forEach { file ->
+                check(file.renameTo(File(directory, file.name))) { "Could not save ${file.name}" }
+            }
+            staging.delete()
+            evidence
+        } catch (timeout: TimeoutException) {
+            if (result.completeExceptionally(timeout)) worker.interrupt() else staging.deleteRecursively()
+            JSONObject().put("reason", "Screen decoder timed out. Original MP4 and audio were retained")
+        } catch (interrupted: InterruptedException) {
+            if (result.completeExceptionally(interrupted)) worker.interrupt() else staging.deleteRecursively()
+            Thread.currentThread().interrupt()
+            JSONObject().put("reason", "Screen analysis was interrupted")
+        } catch (error: Exception) {
+            staging.deleteRecursively()
+            JSONObject().put("reason", "Visual analysis failed: ${error.cause?.message ?: error.message}")
+        }
+    }
+
+    private fun analyze(directory: File, output: File, videoStartNs: Long, initialPreset: String): JSONObject {
+        val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(40)
         val video = File(directory, "recording.mp4")
-        if (videoStartNs == null || !video.isFile) return JSONObject().put("reason", "Screen video unavailable")
         val switches = mutableListOf<Switch>()
         File(directory, "events.jsonl").forEachLine {
             val event = JSONObject(it)
@@ -42,10 +92,12 @@ internal object VisualEvidence {
         }
         val pts = videoTimestamps(video)
         if (pts.isEmpty()) return JSONObject().put("reason", "No video sample timestamps")
-        val screenshots = File(directory, "screenshots").apply { mkdirs() }
+        val screenshots = File(output, "screenshots").apply { mkdirs() }
+        val screenshotTargets = transitionTargets(pts.take(MAX_FRAMES), switches, videoStartNs)
         val paired = linkedMapOf<Group, MutableList<Pairing>>()
         val saved = mutableSetOf<String>()
         var failures = 0
+        var timeLimitReached = false
         var previous: IntArray? = null
         var previousNs = Long.MIN_VALUE
         var previousEpoch = -1
@@ -55,9 +107,13 @@ internal object VisualEvidence {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(video.absolutePath)
-            File(directory, "visual-metrics.csv").bufferedWriter().use { csv ->
+            File(output, "visual-metrics.csv").bufferedWriter().use { csv ->
                 csv.appendLine("video_pts_us,estimated_monotonic_ns,preset_epoch,region,x0,y0,x1,y1,mean_luminance,motion_energy,fingerprint")
                 for (timestamp in pts.take(MAX_FRAMES)) {
+                    if (Thread.currentThread().isInterrupted || System.nanoTime() >= deadlineNs) {
+                        timeLimitReached = true
+                        break
+                    }
                     val ns = videoStartNs + (timestamp - pts.first()) * 1000
                     while (switchIndex < switches.size && switches[switchIndex].ns <= ns) switchIndex++
                     while (matchedIndex + 1 < audio.size &&
@@ -86,20 +142,12 @@ internal object VisualEvidence {
                         previousNs = ns
                         previousEpoch = switchIndex
                         decoded++
-                        for (index in (switchIndex - 1)..switchIndex) {
-                            val change = switches.getOrNull(index) ?: continue
-                            val offset = ns - change.ns
-                            val targets = listOf("before" to -200_000_000L, "near" to 0L, "after" to 200_000_000L)
-                            for ((label, targetNs) in targets) {
-                                if (abs(offset - targetNs) > SCREENSHOT_TOLERANCE_NS) continue
-                                val name = "preset-${index + 1}-$label"
-                                if (name in saved) continue
-                                val image = File(screenshots, "$name-$timestamp.jpg")
-                                if (image.outputStream().use { frame.compress(Bitmap.CompressFormat.JPEG, 90, it) }) {
-                                    saved.add(name)
-                                } else {
-                                    image.delete()
-                                }
+                        for (name in screenshotTargets[timestamp].orEmpty()) {
+                            val image = File(screenshots, "$name-$timestamp.jpg")
+                            if (image.outputStream().use { frame.compress(Bitmap.CompressFormat.JPEG, 90, it) }) {
+                                saved.add(name)
+                            } else {
+                                image.delete()
                             }
                         }
                     } finally {
@@ -111,7 +159,7 @@ internal object VisualEvidence {
             retriever.release()
         }
         var correlations = 0
-        File(directory, "audio-visible-correlation.csv").bufferedWriter().use { csv ->
+        File(output, "audio-visible-correlation.csv").bufferedWriter().use { csv ->
             csv.appendLine("preset_epoch,preset,stream_id,source,region,paired_samples,pearson_r,availability")
             paired.forEach { (group, values) ->
                 val coefficient = pearson(values)
@@ -123,14 +171,36 @@ internal object VisualEvidence {
         return JSONObject()
             .put("decodedFrames", decoded)
             .put("decodeFailures", failures)
+            .put("analysisTimeLimitReached", timeLimitReached)
             .put("samplingCapped", pts.size > MAX_FRAMES)
             .put("regionGrid", "3x3 full captured display; UI and overlays may contribute")
             .put("presetSwitchEvents", switches.size)
             .put("transitionScreenshots", saved.size)
+            .put("transitionScreenshotTargetsInVideo", screenshotTargets.values.sumOf { it.size })
             .put("correlationsComputed", correlations)
             .put("alignment", "Estimated: first video PTS anchored at MediaRecorder.start return; offset and drift unmeasured")
             .put("audioMetric", "Captured PCM channel RMS per AudioRecord read; nearest read within 100 ms")
             .put("visualMetric", "Mean absolute luma change between consecutive sampled frames")
+    }
+
+    private fun transitionTargets(
+        pts: List<Long>, switches: List<Switch>, videoStartNs: Long,
+    ): Map<Long, List<String>> {
+        val targets = mutableMapOf<Long, MutableList<String>>()
+        switches.forEachIndexed { index, change ->
+            val eventPts = pts.first() + (change.ns - videoStartNs) / 1000
+            if (eventPts !in pts.first()..pts.last()) return@forEachIndexed
+            for ((label, offset) in listOf("before" to -200_000L, "near" to 0L, "after" to 200_000L)) {
+                val target = eventPts + offset
+                val selected = pts.asSequence()
+                    .filter { abs(it - target) <= SCREENSHOT_TOLERANCE_US }
+                    .filter { label != "before" || it < eventPts }
+                    .filter { label != "after" || it > eventPts }
+                    .minByOrNull { abs(it - target) } ?: continue
+                targets.getOrPut(selected) { mutableListOf() }.add("preset-${index + 1}-$label")
+            }
+        }
+        return targets
     }
 
     private fun videoTimestamps(video: File): List<Long> {

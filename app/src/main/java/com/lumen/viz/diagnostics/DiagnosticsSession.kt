@@ -17,6 +17,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -347,7 +348,7 @@ object DiagnosticsSession {
     fun stop() {
         val session = active.get() ?: return
         if (statusFlow.value.state == DiagnosticsState.SAVING) return
-        statusFlow.value = DiagnosticsStatus(DiagnosticsState.SAVING, message = "Finalizing the session ZIP.")
+        statusFlow.value = DiagnosticsStatus(DiagnosticsState.SAVING, message = "Finishing audio and event logs…")
         event("session_stopping")
         synchronized(session) { session.accepting = false }
         Thread({
@@ -538,11 +539,11 @@ object DiagnosticsSession {
             val statusReason = session.videoFailure ?: if (session.videoStarted) null else "Screen video unavailable."
             val captureComplete = session.videoStarted && statusReason == null &&
                 session.dropped.get() == 0L && session.gaps.isEmpty()
-            val visualEvidence = runCatching {
-                VisualEvidence.analyze(session.directory, session.videoStartNs, session.initialState["preset"] ?: "unknown")
-            }.getOrElse {
-                JSONObject().put("reason", "Visual analysis failed: ${it.javaClass.simpleName}: ${it.message}")
-            }
+            statusFlow.value = DiagnosticsStatus(DiagnosticsState.SAVING, message = "Analyzing screen frames…")
+            val visualEvidence = VisualEvidence.analyzeForExport(
+                session.directory, session.videoStartNs, session.initialState["preset"] ?: "unknown",
+            )
+            statusFlow.value = DiagnosticsStatus(DiagnosticsState.SAVING, message = "Packaging the session ZIP…")
             val summary = JSONObject()
                 .put("schemaVersion", SCHEMA_VERSION)
                 .put("sessionId", session.id)
@@ -594,6 +595,7 @@ object DiagnosticsSession {
                     "Stereo tone windows: see stereo-tone-metrics.csv\n" +
                     "Dropped queued records: ${session.dropped.get()}\n" +
                     "Decoded samples: ${visualEvidence.optInt("decodedFrames")}\n" +
+                    "Preset switches logged: ${visualEvidence.optInt("presetSwitchEvents")}\n" +
                     "Transition screenshots: ${visualEvidence.optInt("transitionScreenshots")}\n" +
                     "Audio/visible correlations: ${visualEvidence.optInt("correlationsComputed")}\n" +
                     "Evidence coverage and limitations are listed in summary.json.\n",
@@ -607,6 +609,7 @@ object DiagnosticsSession {
                 throw java.io.IOException("Not enough free storage to package the session; source files were retained.")
             }
             ZipOutputStream(FileOutputStream(temporaryZip)).use { output ->
+                output.setLevel(Deflater.BEST_SPEED)
                 session.directory.walkTopDown().filter(File::isFile).forEach { file ->
                     val name = file.relativeTo(session.directory).invariantSeparatorsPath
                     output.putNextEntry(ZipEntry(name))
@@ -621,7 +624,9 @@ object DiagnosticsSession {
             statusFlow.value = DiagnosticsStatus(
                 DiagnosticsState.SAVED,
                 export = zip,
-                message = if (captureComplete) "Session ZIP saved; see summary for unavailable measurements." else
+                message = if (captureComplete && !visualEvidence.has("reason") && !visualEvidence.optBoolean("analysisTimeLimitReached")) {
+                    "Session ZIP saved."
+                } else
                     "Session saved with partial or missing evidence; see summary.json.",
             )
             active.compareAndSet(session, null)
