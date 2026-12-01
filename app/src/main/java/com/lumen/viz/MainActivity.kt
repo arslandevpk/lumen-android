@@ -29,8 +29,6 @@ import kotlin.math.abs
 class MainActivity : ComponentActivity() {
 
     private lateinit var engine: AudioEngine
-    internal fun recordedPeak() = engine.recordedPeak()
-
     private var error by mutableStateOf<String?>(null)
     private var selected by mutableStateOf(AudioSource.DEMO)
     private var fileName by mutableStateOf<String?>(null)

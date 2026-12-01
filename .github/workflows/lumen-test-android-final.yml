@@ -4,6 +4,15 @@ on:
   push:
     branches: [ci/emulator-audio-matrix]
   workflow_dispatch:
+    inputs:
+      apk_url:
+        description: Direct HTTPS URL for the latest lumen-circle-copilot APK
+        required: false
+        type: string
+      apk_sha256:
+        description: SHA-256 of the exact APK
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -31,6 +40,8 @@ jobs:
         fps: [60, 90, 120]
     env:
       REFRESH_HZ: ${{ matrix.fps }}
+      LUMEN_APK_URL: ${{ inputs.apk_url || vars.LUMEN_APK_URL }}
+      LUMEN_APK_SHA256: ${{ inputs.apk_sha256 || vars.LUMEN_APK_SHA256 }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,7 +65,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pulseaudio pulseaudio-utils
 
-      - name: Check ARM64 boot and run both native audio sweeps
+      - name: Check ARM64 boot and run both APK audio sweeps
         run: bash ci/android/run-emulator-tests.sh
 
       - name: Upload Android results and diagnostics

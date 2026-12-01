@@ -75,15 +75,6 @@ class AudioEngine(private val context: Context) {
     @Volatile private var outputMixHasSignal = false
     private val fileWave = ByteArray(MAX_FFT)
 
-    // Inspect the AudioRecord PCM before the output-mix fallback or rendering.
-    internal fun recordedPeak(): Float = synchronized(lock) {
-        var peak = 0f
-        for (index in 0 until latestSampleCount) {
-            peak = maxOf(peak, abs(latestLeft[index]), abs(latestRight[index]))
-        }
-        peak
-    }
-
     /** Silent state: no audio flowing, so bars sit at zero. */
     fun goIdle() {
         stop()

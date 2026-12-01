@@ -31,13 +31,17 @@ export PULSE_SOURCE=virtmic.monitor PULSE_SINK=guest_audio
 
 name="lumen_arm64_${REFRESH_HZ}hz"
 image="system-images;android-${API_LEVEL};google_apis;arm64-v8a"
-avd_path="${RUNNER_TEMP:?}/$name.avd"
+export ANDROID_AVD_HOME="${RUNNER_TEMP:?}/lumen-avds"
+mkdir -p "$ANDROID_AVD_HOME"
+avd_path="$ANDROID_AVD_HOME/$name.avd"
 avdmanager create avd --force -n "$name" -p "$avd_path" -k "$image" -d "$EMULATOR_PROFILE" <<< no
 config="$avd_path/config.ini"
 sed -i -E '/^hw\.lcd\.(width|height|density|vsync)=/d' "$config"
 printf '%s\n' "hw.lcd.width=$SCREEN_WIDTH" "hw.lcd.height=$SCREEN_HEIGHT" \
     "hw.lcd.density=$SCREEN_DPI" "hw.lcd.vsync=$REFRESH_HZ" >> "$config"
 cp "$config" artifacts/avd-config.ini
+"$ANDROID_HOME/emulator/emulator" -list-avds | tee artifacts/avd-list.txt
+grep -Fx "$name" artifacts/avd-list.txt
 
 # Host and guest ISA differ, so this experiment uses QEMU software CPU emulation.
 "$ANDROID_HOME/emulator/emulator" -avd "$name" -port 5554 -accel off -memory "$RAM_MB" \
@@ -79,33 +83,48 @@ if [[ ! -s "$WAV_PATH" ]]; then
     exit 1
 fi
 
-sdkmanager --install 'platforms;android-35' 'ndk;27.2.12479018' 'cmake;3.22.1'
+apk_path="${LUMEN_APK_PATH:-app/lumen.apk}"
+if [[ -n "${LUMEN_APK_URL:-}" ]]; then
+    apk_path="$RUNNER_TEMP/lumen-artifact.apk"
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --retry 2 --output "$apk_path" "$LUMEN_APK_URL"
+fi
+if [[ ! -s "$apk_path" ]]; then
+    echo "::error::Provide the latest lumen-circle-copilot APK as app/lumen.apk or set LUMEN_APK_URL."
+    exit 1
+fi
+if [[ -n "${LUMEN_APK_SHA256:-}" ]]; then
+    printf '%s  %s\n' "$LUMEN_APK_SHA256" "$apk_path" | sha256sum --check
+fi
+sha256sum "$apk_path" | tee artifacts/apk-sha256.txt
+python3 - "$apk_path" <<'CHECK_APK'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1]) as apk:
+    names = apk.namelist()
+    if "AndroidManifest.xml" not in names or not any(name.startswith("lib/arm64-v8a/") for name in names):
+        raise SystemExit("Expected a standalone APK with ARM64 native libraries.")
+CHECK_APK
+adb install -r "$apk_path"
+adb shell pm path com.lumen.viz | grep -F 'package:'
+adb shell pm grant com.lumen.viz android.permission.RECORD_AUDIO
+
+sdkmanager --install 'platforms;android-35'
 install -Dm644 "$WAV_PATH" testplayer/build/fixture/res/raw/lumentest_audio.wav
-gradle --no-daemon -PlumenEmulatorCi=true :app:assembleDebug :app:assembleDebugAndroidTest :testplayer:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+gradle --no-daemon -PlumenEmulatorCi=true :testplayer:assembleDebug
 
 run_phase() {
-    local method="$1" mode="$2" exit_status=0
-    mkdir -p "artifacts/$mode"
-    adb shell am instrument -w -r -e refreshHz "$REFRESH_HZ" -e fixtureSeconds "$fixture_seconds" \
-        -e class "com.lumen.viz.AudioRenderingTest#$method" \
-        com.lumen.viz.test/androidx.test.runner.AndroidJUnitRunner \
-        | tee "artifacts/$mode/instrumentation.txt" || exit_status=1
-    adb pull /sdcard/Android/data/com.lumen.viz/files/lumen-ci/. "artifacts/$mode/" || exit_status=1
-    adb shell rm -rf /sdcard/Android/data/com.lumen.viz/files/lumen-ci || exit_status=1
-    grep -Eq 'OK \(1 test\)' "artifacts/$mode/instrumentation.txt" || exit_status=1
-    return "$exit_status"
+    python3 ci/android/sweep-apk.py "$1" "$REFRESH_HZ" "$fixture_seconds"
 }
 
 mic_status=0
 capture_status=0
 # Keep a single sink-input process running until the microphone phase exits.
 read -r sample_rate channels fixture_seconds < <(python3 ci/android/loop-wav.py "$WAV_PATH" --format)
-pacat --playback --device=virtmic --raw --format=s16le --rate="$sample_rate" --channels="$channels" \
+pacat --playback --device=virtmic --volume=65536 --raw --format=s16le --rate="$sample_rate" --channels="$channels" \
     < <(python3 ci/android/loop-wav.py "$WAV_PATH") &
 pulse_pid=$!
-run_phase microphone mic || mic_status=$?
+run_phase mic || mic_status=$?
 kill "$pulse_pid" 2>/dev/null || mic_status=1
 wait "$pulse_pid" 2>/dev/null || true
 pulse_pid=
@@ -113,7 +132,7 @@ pulse_pid=
 adb shell am force-stop com.lumen.viz
 adb install -r testplayer/build/outputs/apk/debug/testplayer-debug.apk
 adb shell am start -W -n com.lumen.testplayer/.MainActivity
-run_phase playbackCapture capture || capture_status=$?
+run_phase capture || capture_status=$?
 
 printf 'Microphone exit: %s\nPlayback capture exit: %s\n' "$mic_status" "$capture_status" \
     | tee artifacts/phase-status.txt
