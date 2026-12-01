@@ -24,12 +24,12 @@ PRESETS = (
 NATIVE_SURFACE = set(PRESETS[8:])
 
 
-def adb(*args):
-    return subprocess.check_output(("adb", *args), timeout=35)
+def adb(*args, timeout=90):
+    return subprocess.check_output(("adb", *args), timeout=timeout)
 
 
-def shell(*args):
-    return adb("shell", shlex.join(args)).decode(errors="replace")
+def shell(*args, timeout=90):
+    return adb("shell", shlex.join(args), timeout=timeout).decode(errors="replace")
 
 
 def tap(x, y):
@@ -128,7 +128,7 @@ def measure(preset):
     end = time.monotonic() + int(FIXTURE_SECONDS) + 3
     while time.monotonic() < end:
         for layer in layers:
-            rows = shell("dumpsys", "SurfaceFlinger", "--latency", layer).splitlines()[1:]
+            rows = shell("dumpsys", "SurfaceFlinger", "--latency", layer, timeout=35).splitlines()[1:]
             timestamps = {
                 int(columns[1]) for row in rows if len(columns := row.split()) == 3
                 and columns[1].isdigit() and 0 < int(columns[1]) < 2**63 - 1
@@ -155,7 +155,7 @@ def measure(preset):
 
 def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity", timeout=240)
     time.sleep(6)
     show_toolbar()
     click(find(SOURCE, description=True))
