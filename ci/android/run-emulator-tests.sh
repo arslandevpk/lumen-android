@@ -45,7 +45,7 @@ grep -Fx "$name" artifacts/avd-list.txt
 
 [[ "$(uname -m)" == aarch64 ]]
 acceleration=off
-qemu_args=(-qemu -machine gic-version=3 -serial stdio)
+qemu_args=(-qemu -machine gic-version=3 -cpu max -serial stdio)
 if [[ -r /dev/kvm && -w /dev/kvm ]]; then
     acceleration=on
     qemu_args=()
