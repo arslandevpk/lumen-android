@@ -23,6 +23,16 @@ curl -fsSL --retry 2 'https://github.com/Changqing-JING/android-emulator-aarch64
 printf '67ce4f576687b067d9b36668405b86b9749745d67d31037616aac12c49c63a65  %s\n' "$archive" | sha256sum --check
 unzip -q "$archive" -d "$sdk"
 test -x "$sdk/emulator/emulator"
+cat > "$sdk/emulator/package.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<repo:repository xmlns:repo="http://schemas.android.com/repository/android/generic/02" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <localPackage path="emulator" obsolete="false">
+    <type-details xsi:type="repo:genericDetailsType"/>
+    <revision><major>36</major></revision>
+    <display-name>Android Emulator</display-name>
+  </localPackage>
+</repo:repository>
+XML
 "$sdk/emulator/emulator" -version > artifacts/emulator-version.txt 2>&1
 
 # Install the unmodified Google ARM64 guest archive directly. SDK Manager's emulator
