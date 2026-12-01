@@ -45,12 +45,14 @@ grep -Fx "$name" artifacts/avd-list.txt
 
 [[ "$(uname -m)" == aarch64 ]]
 acceleration=off
+qemu_args=(-qemu -machine gic-version=3 -serial stdio)
 if [[ -r /dev/kvm && -w /dev/kvm ]]; then
     acceleration=on
+    qemu_args=()
 fi
 printf 'Host: %s, acceleration: %s\n' "$(uname -m)" "$acceleration" | tee artifacts/host.txt
 "$ANDROID_HOME/emulator/emulator" -avd "$name" -port 5554 -accel "$acceleration" -memory "$RAM_MB" \
-    -no-snapshot -no-window -gpu swiftshader_indirect -no-boot-anim -allow-host-audio \
+    -no-snapshot -no-window -gpu swiftshader_indirect -no-boot-anim -allow-host-audio "${qemu_args[@]}" \
     > artifacts/emulator.log 2>&1 &
 emulator_pid=$!
 deadline=$((SECONDS + 720))
