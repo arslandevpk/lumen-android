@@ -1,0 +1,17 @@
+"""Loop the exact input fixture into the host PulseAudio sink."""
+import sys
+import wave
+
+with wave.open(sys.argv[1], "rb") as source:
+    if source.getsampwidth() != 2 or source.getnframes() == 0 or source.getnchannels() not in (1, 2):
+        raise SystemExit("Expected a nonempty 16-bit mono or stereo PCM WAV")
+    if sys.argv[2:] == ["--format"]:
+        print(source.getframerate(), source.getnchannels())
+    else:
+        pcm = source.readframes(source.getnframes())
+        try:
+            while True:
+                sys.stdout.buffer.write(pcm)
+                sys.stdout.buffer.flush()
+        except BrokenPipeError:
+            sys.stdout.close()

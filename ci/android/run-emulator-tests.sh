@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mkdir -p artifacts
+pulse_pid=
+emulator_pid=
+export ANDROID_SERIAL=emulator-5554
+cleanup() {
+    if [[ -n "$pulse_pid" ]]; then
+        kill "$pulse_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$emulator_pid" ]]; then
+        timeout 10 adb logcat -d > artifacts/logcat.txt 2>&1 || true
+        timeout 5 adb emu kill >/dev/null 2>&1 || kill "$emulator_pid" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+pulseaudio --start --exit-idle-time=-1
+pactl load-module module-null-sink sink_name=virtmic
+pactl load-module module-null-sink sink_name=guest_audio
+pactl set-default-sink guest_audio
+pactl set-default-source virtmic.monitor
+export PULSE_SOURCE=virtmic.monitor PULSE_SINK=guest_audio
+
+name="lumen_arm64_${REFRESH_HZ}hz"
+image="system-images;android-${API_LEVEL};google_apis;arm64-v8a"
+avdmanager create avd --force -n "$name" -k "$image" -d "$EMULATOR_PROFILE" <<< no
+config="${ANDROID_AVD_HOME:-$HOME/.android/avd}/$name.avd/config.ini"
+sed -i -E '/^hw\.lcd\.(width|height|density|vsync)=/d' "$config"
+printf '%s\n' "hw.lcd.width=$SCREEN_WIDTH" "hw.lcd.height=$SCREEN_HEIGHT" \
+    "hw.lcd.density=$SCREEN_DPI" "hw.lcd.vsync=$REFRESH_HZ" >> "$config"
+cp "$config" artifacts/avd-config.ini
+
+# Host and guest ISA differ, so this experiment uses QEMU software CPU emulation.
+emulator -avd "$name" -port 5554 -accel off -memory "$RAM_MB" \
+    -no-snapshot -no-window -gpu swiftshader_indirect -no-boot-anim -allow-host-audio \
+    > artifacts/emulator.log 2>&1 &
+emulator_pid=$!
+deadline=$((SECONDS + 720))
+while [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" != 1 ]]; do
+    if ! kill -0 "$emulator_pid" 2>/dev/null || (( SECONDS >= deadline )); then
+        echo "::error::API $API_LEVEL ARM64 emulator did not boot under software emulation."
+        tail -80 artifacts/emulator.log
+        exit 1
+    fi
+    sleep 5
+done
+abi="$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+printf 'Guest ABI: %s\n' "$abi" | tee artifacts/guest-abi.txt
+[[ "$abi" == arm64-v8a ]]
+adb shell dumpsys display > artifacts/display.txt
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
+
+if [[ ! -s "$WAV_PATH" ]]; then
+    echo "::error file=$WAV_PATH::The input WAV is required for both audio sweeps."
+    exit 1
+fi
+
+sdkmanager --install 'platforms;android-35' 'ndk;27.2.12479018' 'cmake;3.22.1'
+install -Dm644 "$WAV_PATH" testplayer/build/fixture/res/raw/lumentest_audio.wav
+gradle --no-daemon -PlumenEmulatorCi=true :app:assembleDebug :app:assembleDebugAndroidTest :testplayer:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+run_phase() {
+    local method="$1" mode="$2" exit_status=0
+    mkdir -p "artifacts/$mode"
+    adb shell am instrument -w -r -e refreshHz "$REFRESH_HZ" \
+        -e class "com.lumen.viz.AudioRenderingTest#$method" \
+        com.lumen.viz.test/androidx.test.runner.AndroidJUnitRunner \
+        | tee "artifacts/$mode/instrumentation.txt" || exit_status=1
+    adb pull /sdcard/Android/data/com.lumen.viz/files/lumen-ci/. "artifacts/$mode/" || exit_status=1
+    adb shell rm -rf /sdcard/Android/data/com.lumen.viz/files/lumen-ci || exit_status=1
+    grep -Eq 'OK \(1 test\)' "artifacts/$mode/instrumentation.txt" || exit_status=1
+    return "$exit_status"
+}
+
+mic_status=0
+capture_status=0
+# Keep a single sink-input process running until the microphone phase exits.
+read -r sample_rate channels < <(python3 ci/android/loop-wav.py "$WAV_PATH" --format)
+pacat --playback --device=virtmic --raw --format=s16le --rate="$sample_rate" --channels="$channels" \
+    < <(python3 ci/android/loop-wav.py "$WAV_PATH") &
+pulse_pid=$!
+run_phase microphone mic || mic_status=$?
+kill "$pulse_pid" 2>/dev/null || mic_status=1
+wait "$pulse_pid" 2>/dev/null || true
+pulse_pid=
+
+adb shell am force-stop com.lumen.viz
+adb install -r testplayer/build/outputs/apk/debug/testplayer-debug.apk
+adb shell am start -W -n com.lumen.testplayer/.MainActivity
+run_phase playbackCapture capture || capture_status=$?
+
+printf 'Microphone exit: %s\nPlayback capture exit: %s\n' "$mic_status" "$capture_status" \
+    | tee artifacts/phase-status.txt
+(( mic_status == 0 && capture_status == 0 ))

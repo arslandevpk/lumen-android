@@ -7,3 +7,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "lumen"
 include(":app")
+
+if (providers.gradleProperty("lumenEmulatorCi").orNull == "true") include(":testplayer")
