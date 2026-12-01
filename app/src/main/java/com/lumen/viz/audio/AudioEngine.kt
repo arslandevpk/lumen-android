@@ -84,7 +84,8 @@ class AudioEngine(private val context: Context) {
         const val BARS = 48
         const val WAVE = 256
         val FFT_OPTIONS = intArrayOf(512, 1024, 2048)
-        private const val RATE = 44100
+        private const val MIC_RATE = 44_100
+        private const val INTERNAL_RATE = 48_000
         private const val TAG = "Lumen"
     }
 
@@ -119,7 +120,6 @@ class AudioEngine(private val context: Context) {
     @Volatile private var thread: Thread? = null
     private var player: MediaPlayer? = null
     private var viz: Visualizer? = null
-    @Volatile private var outputMixHasSignal = false
     private val fileWave = ByteArray(MAX_FFT)
 
     /** Silent state: no audio flowing, so bars sit at zero. */
@@ -151,7 +151,6 @@ class AudioEngine(private val context: Context) {
                             return "Screen capture not granted"
                         }
                     startRecord(buildInternal(proj))
-                    attachOutputMixVisualizer()
                     null
                 }
                 AudioSource.FILE -> {
@@ -180,7 +179,6 @@ class AudioEngine(private val context: Context) {
         try { viz?.setEnabled(false) } catch (_: Exception) {}
         viz?.release()
         viz = null
-        outputMixHasSignal = false
         player?.let {
             try { it.stop() } catch (_: Exception) {}
             it.release()
@@ -205,7 +203,6 @@ class AudioEngine(private val context: Context) {
             fftSize = n
         }
         if (source == AudioSource.FILE && player != null) rebuildVisualizer()
-        if (source == AudioSource.INTERNAL && record != null) attachOutputMixVisualizer()
     }
 
     // ---- file playback controls (used by the transport bar) -----------------
@@ -245,11 +242,7 @@ class AudioEngine(private val context: Context) {
         val sourceFrame = if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
         else render(nowMs, sens, milkdrop)
         if (!DiagnosticsSession.isActive()) return sourceFrame
-        val usesOutputMix = source == AudioSource.INTERNAL && outputMixHasSignal
         val sampleRange = if (idle) Triple(0L, 0L, 0L) else when {
-            usesOutputMix -> Triple(
-                sourceFrame.sampleStartId, sourceFrame.sampleEndId, sourceFrame.sampleCapturedAtNs,
-            )
             source == AudioSource.MIC || source == AudioSource.INTERNAL ->
                 synchronized(lock) { Triple(latestSampleStartId, latestSampleEndId, latestSampleCaptureNs) }
             source == AudioSource.FILE -> Triple(
@@ -259,25 +252,23 @@ class AudioEngine(private val context: Context) {
         }
         val inputImplementation = when {
             idle -> "silence_substitution"
-            source == AudioSource.MIC || source == AudioSource.INTERNAL && !usesOutputMix ->
+            source == AudioSource.MIC || source == AudioSource.INTERNAL ->
                 if (source == AudioSource.MIC) "Microphone_AudioRecord" else "AudioPlaybackCapture_AudioRecord"
-            usesOutputMix -> "android.media.audiofx.Visualizer_output_mix_fallback"
             source == AudioSource.FILE -> "android.media.audiofx.Visualizer_waveform"
             else -> "synthetic_demo"
         }
         val inputChannels = if (idle) 0 else when (source) {
-            AudioSource.MIC, AudioSource.INTERNAL -> if (usesOutputMix) 1 else captureChannelCount
+            AudioSource.MIC, AudioSource.INTERNAL -> captureChannelCount
             AudioSource.FILE -> 1
             AudioSource.DEMO -> 0
         }
         val inputEncoding = when {
             idle -> "none"
-            usesOutputMix || source == AudioSource.FILE -> "Visualizer_8bit_waveform"
+            source == AudioSource.FILE -> "Visualizer_8bit_waveform"
             source == AudioSource.DEMO -> "synthetic"
             else -> captureEncoding
         }
-        val fallback = if (usesOutputMix) "AudioRecord silent; Visualizer output-mix waveform substituted" else
-            if (idle) "zero-valued idle frame" else "none"
+        val fallback = if (idle) "zero-valued idle frame" else "none"
         val result = sourceFrame.copy(
             frameId = analysisCounter.incrementAndGet(),
             sourceName = source.name,
@@ -288,7 +279,7 @@ class AudioEngine(private val context: Context) {
             sensitivity = sens,
             sampleCapturedAtNs = sampleRange.third,
             inputChannelCount = inputChannels,
-            inputChannelMask = if (idle || usesOutputMix || source == AudioSource.FILE) 0 else captureChannelMask,
+            inputChannelMask = if (idle || source == AudioSource.FILE) 0 else captureChannelMask,
             inputEncoding = inputEncoding,
             inputImplementation = inputImplementation,
             inputFallback = fallback,
@@ -308,7 +299,7 @@ class AudioEngine(private val context: Context) {
                 effectiveFftSize = sourceFrame.effectiveFftSize ?: 0,
                 sensitivity = sens,
                 intensity = sourceFrame.intensity,
-                channelMask = if (usesOutputMix) 0 else captureChannelMask,
+                channelMask = captureChannelMask,
                 encoding = inputEncoding,
                 implementation = inputImplementation,
                 fallback = fallback,
@@ -328,42 +319,13 @@ class AudioEngine(private val context: Context) {
                 val count = min(n, latestSampleCount)
                 latestLeft.copyOf(count) to if (stereo) latestRight.copyOf(count) else null
             }
-            val mix = if (right != null && left.none(::hasSignal) && right.none(::hasSignal)) {
-                readOutputMix()
-            } else {
-                null
-            }
-            if (mix != null && DiagnosticsSession.isActive() && nowMs - lastFallbackDiagMs >= 1000L) {
-                lastFallbackDiagMs = nowMs
-                DiagnosticsSession.event("audio_fallback_selected", mapOf(
-                    "requestedSource" to "INTERNAL",
-                    "activeImplementation" to "android.media.audiofx.Visualizer output mix",
-                    "reason" to "AudioRecord stereo buffers were silent",
-                    "sampleCount" to mix.size.toString(),
-                ))
-            }
-            if (stereo) outputMixHasSignal = mix != null
-            val frame = if (mix != null) {
-                val endId = visualizerSampleCounter.addAndGet(mix.size.toLong())
-                val capturedAtNs = System.nanoTime()
-                signalFrame(mix, null, viz?.samplingRate?.div(1000f) ?: RATE.toFloat(), sens, n, milkdrop)
-                    .copy(
-                        sampleStartId = endId - mix.size,
-                        sampleEndId = endId,
-                        sampleCapturedAtNs = capturedAtNs,
-                        inputChannelCount = 1,
-                        inputEncoding = "Visualizer_8bit_waveform",
-                        inputImplementation = "android.media.audiofx.Visualizer_output_mix_fallback",
-                        pcmRawOrProcessed = "processed Visualizer waveform; fallback from silent AudioRecord",
-                    )
-            } else {
-                signalFrame(left, right, RATE.toFloat(), sens, n, milkdrop)
-            }
+            val rate = if (stereo) INTERNAL_RATE else MIC_RATE
+            val frame = signalFrame(left, right, rate.toFloat(), sens, n, milkdrop)
             if (stereo && nowMs - lastInternalFrameDiagMs >= 3000L) {
                 lastInternalFrameDiagMs = nowMs
                 CaptureDiagnostics.info(
                     TAG,
-                    "internal frame: input=${if (mix != null) "output-mix fallback" else "AudioRecord"}, " +
+                    "internal frame: input=AudioRecord, " +
                         "samples=${mix?.size ?: left.size}, fft=${frame.effectiveFftSize}, " +
                         "intensity=${frame.intensity}",
                 )
@@ -380,15 +342,20 @@ class AudioEngine(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun buildMic(): AudioRecord {
-        val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val min = AudioRecord.getMinBufferSize(MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         return AudioRecord(
-            MediaRecorder.AudioSource.MIC, RATE, AudioFormat.CHANNEL_IN_MONO,
+            MediaRecorder.AudioSource.MIC, MIC_RATE, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT, maxOf(min, MAX_FFT * 4)
         )
     }
 
     @SuppressLint("MissingPermission")
     private fun buildInternal(proj: MediaProjection): AudioRecord {
+        val minimumBytes = AudioRecord.getMinBufferSize(
+            INTERNAL_RATE, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT,
+        )
+        check(minimumBytes > 0) { "Unsupported system audio capture format (error $minimumBytes)" }
+        val requestedBufferBytes = minimumBytes * 2
         val config = AudioPlaybackCaptureConfiguration.Builder(proj)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
@@ -396,7 +363,7 @@ class AudioEngine(private val context: Context) {
             .build()
         CaptureDiagnostics.info(
             TAG,
-            "Playback capture configured: usages=MEDIA,GAME,UNKNOWN; sampleRate=$RATE; channels=stereo; encoding=PCM16",
+            "Playback capture configured: usages=MEDIA,GAME,UNKNOWN; sampleRate=$INTERNAL_RATE; channels=stereo; encoding=PCM16",
         )
         if (DiagnosticsSession.isActive()) {
             DiagnosticsSession.event("playback_capture_configuration", mapOf(
@@ -405,18 +372,20 @@ class AudioEngine(private val context: Context) {
                 "projectionActive" to "true",
                 "channelMaskRequested" to "CHANNEL_IN_STEREO",
                 "encodingRequested" to "PCM_16BIT",
-                "sampleRateRequestedHz" to RATE.toString(),
+                "sampleRateRequestedHz" to INTERNAL_RATE.toString(),
+                "minimumBufferBytes" to minimumBytes.toString(),
+                "requestedBufferBytes" to requestedBufferBytes.toString(),
             ))
         }
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(RATE)
+            .setSampleRate(INTERNAL_RATE)
             .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
             .build()
         return AudioRecord.Builder()
             .setAudioPlaybackCaptureConfig(config)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(MAX_FFT * 32)
+            .setBufferSizeInBytes(requestedBufferBytes)
             .build()
     }
 
@@ -440,7 +409,7 @@ class AudioEngine(private val context: Context) {
                 "streamId" to streamId.toString(),
                 "source" to source.name,
                 "implementation" to if (internal) "AudioPlaybackCapture_AudioRecord" else "Microphone_AudioRecord",
-                "requestedSampleRateHz" to RATE.toString(),
+                "requestedSampleRateHz" to (if (internal) INTERNAL_RATE else MIC_RATE).toString(),
                 "configuredSampleRateHz" to rec.format.sampleRate.toString(),
                 "configuredChannels" to ch.toString(),
                 "channelMask" to rec.format.channelMask.toString(),
@@ -524,7 +493,7 @@ class AudioEngine(private val context: Context) {
                     }
                     highestPeak = max(highestPeak, peak)
                     if (peak > CAPTURE_SIGNAL_THRESHOLD * 32768f) audibleReads++
-                    if (peak > CAPTURE_SIGNAL_THRESHOLD * 32768f || (internal && outputMixHasSignal)) {
+                    if (peak > CAPTURE_SIGNAL_THRESHOLD * 32768f) {
                         lastSound = System.currentTimeMillis()
                         if (warned) { warned = false; onStatus?.invoke(null) }
                     } else if (internal && !warned && System.currentTimeMillis() - lastSound > 4000) {
@@ -551,8 +520,7 @@ class AudioEngine(private val context: Context) {
                     CaptureDiagnostics.info(
                         TAG,
                         "internal reads: calls=$readCalls, zero=$zeroReads, shortValues=$shortValuesRead, " +
-                            "maxPeak=$highestPeak/32768, audibleReads=$audibleReads, " +
-                            "outputMixHasSignal=$outputMixHasSignal",
+                            "maxPeak=$highestPeak/32768, audibleReads=$audibleReads",
                     )
                     lastReadDiag = now
                     readCalls = 0
@@ -574,36 +542,6 @@ class AudioEngine(private val context: Context) {
         }
         player = mp
         rebuildVisualizer()
-    }
-
-    private fun attachOutputMixVisualizer() {
-        viz?.release()
-        viz = null
-        val effect = try {
-            Visualizer(0)
-        } catch (e: RuntimeException) {
-            CaptureDiagnostics.warn(TAG, "Output-mix visualizer unavailable", e)
-            return
-        }
-        try {
-            val range = Visualizer.getCaptureSizeRange()
-            check(effect.setCaptureSize(fftSize.coerceIn(range[0], min(range[1], MAX_FFT))) == Visualizer.SUCCESS)
-            check(effect.setEnabled(true) == Visualizer.SUCCESS)
-            viz = effect
-        } catch (e: RuntimeException) {
-            effect.release()
-            CaptureDiagnostics.warn(TAG, "Could not enable output-mix visualizer", e)
-        }
-    }
-
-    private fun readOutputMix(): FloatArray? {
-        val effect = viz ?: return null
-        val count = effect.captureSize
-        if (effect.getWaveForm(fileWave) != Visualizer.SUCCESS) return null
-        val samples = FloatArray(count) { i ->
-            ((fileWave[i].toInt() and 0xFF) - 128) / 128f
-        }
-        return samples.takeIf { values -> values.any(::hasSignal) }
     }
 
     private fun rebuildVisualizer() {
@@ -665,7 +603,6 @@ class AudioEngine(private val context: Context) {
         return if (sample != null) instrumentedFrame.copy(filePlaybackSample = sample) else instrumentedFrame
     }
 
-    private fun hasSignal(sample: Float): Boolean = abs(sample) > CAPTURE_SIGNAL_THRESHOLD
 
     private fun signalFrame(
         left: FloatArray,
