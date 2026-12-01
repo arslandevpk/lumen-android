@@ -186,8 +186,9 @@ class ProjectionService : Service() {
                 ) ?: error("Android did not create the screen capture display.")
                 videoDisplay = display
                 recorder.start()
+                val recorderStartedNs = System.nanoTime()
                 videoRecording = true
-                DiagnosticsSession.videoStarted(width, height, 30, 5_000_000)
+                DiagnosticsSession.videoStarted(width, height, 30, 5_000_000, recorderStartedNs)
                 Handler(Looper.getMainLooper()).post { DiagnosticsSession.recording() }
             } catch (e: Exception) {
                 videoDisplay?.release()

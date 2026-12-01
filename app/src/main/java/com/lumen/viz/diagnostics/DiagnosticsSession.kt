@@ -37,7 +37,7 @@ data class DiagnosticsStatus(
  * audio, Compose, and GL threads enqueue records; file I/O and signal analysis run on a worker.
  */
 object DiagnosticsSession {
-    private const val SCHEMA_VERSION = 1
+    private const val SCHEMA_VERSION = 2
     private const val QUEUE_CAPACITY = 4096
     private const val MIN_FREE_BYTES = 64L * 1024 * 1024
     private const val MAX_LOG_BYTES = 128L * 1024 * 1024
@@ -69,6 +69,7 @@ object DiagnosticsSession {
         @Volatile var audioFailure: String? = null,
         @Volatile var accepting: Boolean = true,
         @Volatile var videoStarted: Boolean = false,
+        @Volatile var videoStartNs: Long? = null,
         @Volatile var videoFailure: String? = "Screen recording has not started",
     )
 
@@ -295,8 +296,9 @@ object DiagnosticsSession {
 
     fun videoFile(): File? = active.get()?.let { File(it.directory, "recording.mp4") }
 
-    fun videoStarted(width: Int, height: Int, frameRate: Int, bitrate: Int) {
+    fun videoStarted(width: Int, height: Int, frameRate: Int, bitrate: Int, startNs: Long) {
         val session = active.get() ?: return
+        session.videoStartNs = startNs
         session.videoStarted = true
         session.videoFailure = null
         event("video_started", mapOf(
@@ -307,6 +309,7 @@ object DiagnosticsSession {
             "frameRateRequestedFps" to frameRate.toString(),
             "bitrateRequestedBps" to bitrate.toString(),
             "audio" to "disabled",
+            "recorderStartReturnedMonotonicNs" to startNs.toString(),
         ))
     }
 
@@ -407,14 +410,6 @@ object DiagnosticsSession {
             writers["frame-timings.csv"] = writer(File(session.directory, "frame-timings.csv")).also {
                 it.appendLine("monotonic_ns,analysis_frame_id,preset,renderer,render_start_ns,cpu_duration_ns,width_px,height_px,intensity,renderer_frame_count")
             }
-            writers["visual-metrics.csv"] = writer(File(session.directory, "visual-metrics.csv")).also {
-                it.appendLine("monotonic_ns,region_bounds,luminance,motion_energy,fingerprint,still_reference,availability")
-                it.appendLine(",,,,,,unavailable: independent captured-pixel analysis is not implemented")
-            }
-            File(session.directory, "screenshots").mkdirs()
-            File(session.directory, "screenshots/README.txt").writeText(
-                "Transition screenshots are not captured by schema version $SCHEMA_VERSION.\n",
-            )
             while (true) {
                 val item = session.queue.take()
                 when (item) {
@@ -543,6 +538,11 @@ object DiagnosticsSession {
             val statusReason = session.videoFailure ?: if (session.videoStarted) null else "Screen video unavailable."
             val captureComplete = session.videoStarted && statusReason == null &&
                 session.dropped.get() == 0L && session.gaps.isEmpty()
+            val visualEvidence = runCatching {
+                VisualEvidence.analyze(session.directory, session.videoStartNs, session.initialState["preset"] ?: "unknown")
+            }.getOrElse {
+                JSONObject().put("reason", "Visual analysis failed: ${it.javaClass.simpleName}: ${it.message}")
+            }
             val summary = JSONObject()
                 .put("schemaVersion", SCHEMA_VERSION)
                 .put("sessionId", session.id)
@@ -559,6 +559,7 @@ object DiagnosticsSession {
                 .put("capturedAudioSegmentCount", audioSegmentIndex)
                 .put("capturedAudioGapCount", session.audioGapCount.get())
                 .put("capturedAudioGapDetailsWritten", session.audioGaps.size)
+                .put("visualEvidence", visualEvidence)
                 .put("videoMissingReason", statusReason ?: JSONObject.NULL)
                 .put("droppedQueuedRecords", session.dropped.get())
                 .put("gaps", JSONArray(session.gaps))
@@ -569,11 +570,11 @@ object DiagnosticsSession {
                     "pre_downmix_per_channel_400_800_hz_measurements",
                     "analysis_frame_to_renderer_frame_join_ids",
                     "MediaProjection_screen_video_when_permission_granted",
-                    "visual_metrics_unavailable",
+                    "captured_pixel_region_metrics_and_transition_stills_when_video_decodes",
                 )))
                 .put("unavailableEvidence", JSONArray(listOf(
                     "GPU execution duration and hardware presentation timestamps are not exposed by this build.",
-                    "First encoded-frame arrival, encoder PTS mapping, transition screenshots, independent pixel-region motion analysis, and audio-visible correlation are not implemented.",
+                    "First encoded-frame arrival and calibrated audio/video alignment are not measured.",
                     "AudioPlaybackCapture/Visualizer-derived FILE and INTERNAL metrics are not equivalent to raw route loopback.",
                     if (session.includeCapturedAudio && audioSegmentIndex == 0) {
                         "Captured audio was requested but no AudioRecord PCM was available for WAV export."
@@ -592,7 +593,10 @@ object DiagnosticsSession {
                     "Captured audio segments: $audioSegmentIndex; audio gap count: ${session.audioGapCount.get()}\n" +
                     "Stereo tone windows: see stereo-tone-metrics.csv\n" +
                     "Dropped queued records: ${session.dropped.get()}\n" +
-                    "Unavailable evidence is listed in summary.json.\n",
+                    "Decoded samples: ${visualEvidence.optInt("decodedFrames")}\n" +
+                    "Transition screenshots: ${visualEvidence.optInt("transitionScreenshots")}\n" +
+                    "Audio/visible correlations: ${visualEvidence.optInt("correlationsComputed")}\n" +
+                    "Evidence coverage and limitations are listed in summary.json.\n",
             )
             writeManifest(session, statusReason, capturedAudioBytes, audioSegmentIndex)
             val zip = File(session.directory.parentFile, "${session.id}.zip")
@@ -973,7 +977,7 @@ object DiagnosticsSession {
         } else normalized
     }
 
-    private fun parseCsvLine(line: String): List<String> {
+    internal fun parseCsvLine(line: String): List<String> {
         val values = mutableListOf<String>()
         val value = StringBuilder()
         var quoted = false
