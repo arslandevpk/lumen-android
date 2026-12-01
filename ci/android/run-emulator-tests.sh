@@ -85,20 +85,6 @@ done
 abi="$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
 printf 'Guest ABI: %s\n' "$abi" | tee artifacts/guest-abi.txt
 [[ "$abi" == arm64-v8a ]]
-adb shell dumpsys display > artifacts/display.txt
-
-# STREAM_MUSIC is 3. Read the maximum from the current Android image.
-media_info="$(adb shell cmd media_session volume --stream 3 --get | tr -d '\r')"
-media_max="$(sed -nE 's/.*range \[0\.\.([0-9]+)\].*/\1/p' <<< "$media_info")"
-if [[ ! "$media_max" =~ ^[1-9][0-9]*$ ]]; then
-    printf 'Could not determine Android media volume maximum: %s\n' "$media_info" >&2
-    exit 1
-fi
-adb shell cmd media_session volume --stream 3 --set "$media_max" --get | tee artifacts/volume.txt
-grep -F "volume is $media_max " artifacts/volume.txt
-adb shell settings put global window_animation_scale 0
-adb shell settings put global transition_animation_scale 0
-adb shell settings put global animator_duration_scale 0
 
 if [[ ! -s "$WAV_PATH" && -f ci/android/lumentest-audio.wav.gz ]]; then
     gzip -dc ci/android/lumentest-audio.wav.gz > "$WAV_PATH"
@@ -130,9 +116,35 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     if "AndroidManifest.xml" not in names or not any(name.startswith("lib/arm64-v8a/") for name in names):
         raise SystemExit("Expected a standalone APK with ARM64 native libraries.")
 CHECK_APK
+echo "Installing the SHA-256 verified Lumen APK."
 adb install -r "$apk_path"
 adb shell pm path com.lumen.viz | grep -F 'package:'
 adb shell pm grant com.lumen.viz android.permission.RECORD_AUDIO
+
+echo "Collecting Android display diagnostics."
+adb shell dumpsys -t 90 display > artifacts/display.txt 2>&1 || echo "::warning::Display dump was incomplete."
+
+# STREAM_MUSIC is 3. Read the maximum from the current Android image.
+echo "Reading maximum Android media volume."
+media_info=
+for attempt in {1..5}; do
+    if media_info="$(timeout 90 adb shell cmd media_session volume --stream 3 --get 2>&1 | tr -d '\r')"; then
+        break
+    fi
+    printf '%s\n' "$media_info"
+    sleep 5
+done
+media_max="$(sed -nE 's/.*range \[0\.\.([0-9]+)\].*/\1/p' <<< "$media_info")"
+if [[ ! "$media_max" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'Could not determine Android media volume maximum: %s\n' "$media_info" >&2
+    exit 1
+fi
+timeout 90 adb shell cmd media_session volume --stream 3 --set "$media_max" --get 2>&1 | tee artifacts/volume.txt
+grep -F "volume is $media_max " artifacts/volume.txt
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
+
 
 # The independent player build runs in parallel with the ARM64 boot attempt.
 player_dir="$RUNNER_TEMP/lumen-player"
