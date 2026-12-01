@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       apk_url:
-        description: Direct HTTPS URL for the latest lumen-circle-copilot APK
+        description: Override the pinned CircleCI copilot/lumen-additions APK URL
         required: false
         type: string
       apk_sha256:
@@ -40,7 +40,8 @@ jobs:
         fps: [60, 90, 120]
     env:
       REFRESH_HZ: ${{ matrix.fps }}
-      LUMEN_APK_URL: ${{ inputs.apk_url || vars.LUMEN_APK_URL }}
+      # Latest successful APK-producing build on copilot/lumen-additions at setup time.
+      LUMEN_APK_URL: ${{ inputs.apk_url || vars.LUMEN_APK_URL || 'https://output.circle-artifacts.com/output/job/04f3b0ec-b153-45f6-9cd1-54260bfe2331/artifacts/0/app/build/outputs/apk/debug/app-debug.apk' }}
       LUMEN_APK_SHA256: ${{ inputs.apk_sha256 || vars.LUMEN_APK_SHA256 }}
     steps:
       - uses: actions/checkout@v4
