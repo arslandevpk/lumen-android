@@ -2,6 +2,7 @@ package com.lumen.viz
 
 import android.Manifest
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.compose.ui.test.assertExists
@@ -84,6 +85,13 @@ class AudioRenderingTest {
                 SystemClock.sleep(900)
                 val nativeSurface = preset == VizMode.REFLECTIONS
                 report.put("active_hz", assertDisplay(expectedHz))
+                val audio = instrumentation.targetContext.getSystemService(AudioManager::class.java)
+                val mediaVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val maxMediaVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                report.put("media_volume", mediaVolume).put("max_media_volume", maxMediaVolume)
+                check(mediaVolume == maxMediaVolume) {
+                    "Expected maximum media volume, got $mediaVolume/$maxMediaVolume"
+                }
                 saveScreenshot("${name}_start.png")
                 val measurement = measure(nativeSurface, report)
                 saveScreenshot("${name}_end.png")
@@ -140,10 +148,11 @@ class AudioRenderingTest {
         check(layers.isNotEmpty()) { "Lumen compositor layer missing (SurfaceView=$nativeSurface)" }
         val presentTimes = layers.associateWith { sortedSetOf<Long>() }
         val start = System.nanoTime()
+        val observationNanos = (checkNotNull(arguments.getString("fixtureSeconds")).toLong() + 3) * 1_000_000_000L
         var quietPeak = 1f
         var loudPeak = 0f
         // Sample the AudioRecord directly and drain SurfaceFlinger's bounded frame history.
-        while (System.nanoTime() - start < 7_000_000_000L) {
+        while (System.nanoTime() - start < observationNanos) {
             val peak = compose.activity.recordedPeak()
             quietPeak = minOf(quietPeak, peak)
             loudPeak = maxOf(loudPeak, peak)

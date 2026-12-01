@@ -19,6 +19,12 @@ trap cleanup EXIT
 pulseaudio --start --exit-idle-time=-1
 pactl load-module module-null-sink sink_name=virtmic
 pactl load-module module-null-sink sink_name=guest_audio
+for sink in virtmic guest_audio; do
+    pactl set-sink-volume "$sink" 100%
+    pactl set-sink-mute "$sink" 0
+done
+pactl set-source-volume virtmic.monitor 100%
+pactl set-source-mute virtmic.monitor 0
 pactl set-default-sink guest_audio
 pactl set-default-source virtmic.monitor
 export PULSE_SOURCE=virtmic.monitor PULSE_SINK=guest_audio
@@ -50,6 +56,16 @@ abi="$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
 printf 'Guest ABI: %s\n' "$abi" | tee artifacts/guest-abi.txt
 [[ "$abi" == arm64-v8a ]]
 adb shell dumpsys display > artifacts/display.txt
+
+# STREAM_MUSIC is 3. Read the maximum from the current Android image.
+media_info="$(adb shell cmd media_session volume --stream 3 --get | tr -d '\r')"
+media_max="$(sed -nE 's/.*range \[0\.\.([0-9]+)\].*/\1/p' <<< "$media_info")"
+if [[ ! "$media_max" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'Could not determine Android media volume maximum: %s\n' "$media_info" >&2
+    exit 1
+fi
+adb shell cmd media_session volume --stream 3 --set "$media_max" --get | tee artifacts/volume.txt
+grep -F "volume is $media_max " artifacts/volume.txt
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
@@ -68,7 +84,7 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 run_phase() {
     local method="$1" mode="$2" exit_status=0
     mkdir -p "artifacts/$mode"
-    adb shell am instrument -w -r -e refreshHz "$REFRESH_HZ" \
+    adb shell am instrument -w -r -e refreshHz "$REFRESH_HZ" -e fixtureSeconds "$fixture_seconds" \
         -e class "com.lumen.viz.AudioRenderingTest#$method" \
         com.lumen.viz.test/androidx.test.runner.AndroidJUnitRunner \
         | tee "artifacts/$mode/instrumentation.txt" || exit_status=1
@@ -81,7 +97,7 @@ run_phase() {
 mic_status=0
 capture_status=0
 # Keep a single sink-input process running until the microphone phase exits.
-read -r sample_rate channels < <(python3 ci/android/loop-wav.py "$WAV_PATH" --format)
+read -r sample_rate channels fixture_seconds < <(python3 ci/android/loop-wav.py "$WAV_PATH" --format)
 pacat --playback --device=virtmic --raw --format=s16le --rate="$sample_rate" --channels="$channels" \
     < <(python3 ci/android/loop-wav.py "$WAV_PATH") &
 pulse_pid=$!

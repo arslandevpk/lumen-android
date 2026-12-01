@@ -20,6 +20,7 @@ class MainActivity : Activity() {
         player = MediaPlayer.create(this, R.raw.lumentest_audio, attributes, 0)
         val playback = checkNotNull(player) { "Could not open the CI audio fixture" }
         playback.isLooping = true
+        playback.setVolume(1f, 1f)
         playback.start()
         status.text = "Playing CI audio"
     }
