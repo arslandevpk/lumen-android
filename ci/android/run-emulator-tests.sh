@@ -55,12 +55,22 @@ printf 'Host: %s, acceleration: %s\n' "$(uname -m)" "$acceleration" | tee artifa
     -no-snapshot -no-window -gpu swiftshader_indirect -feature -Vulkan -show-kernel -no-boot-anim -allow-host-audio "${qemu_args[@]}" \
     > artifacts/emulator.log 2>&1 &
 emulator_pid=$!
-deadline=$((SECONDS + 720))
+boot_timeout=720
+if [[ "$acceleration" == off ]]; then
+    boot_timeout=1800
+fi
+deadline=$((SECONDS + boot_timeout))
+next_status=$((SECONDS + 60))
 while [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" != 1 ]]; do
     if ! kill -0 "$emulator_pid" 2>/dev/null || (( SECONDS >= deadline )); then
         echo "::error::API $API_LEVEL ARM64 emulator did not boot (acceleration=$acceleration)."
         tail -80 artifacts/emulator.log
         exit 1
+    fi
+    if (( SECONDS >= next_status )); then
+        printf 'Waiting for ARM64 Android boot (%ss remaining)\n' "$((deadline - SECONDS))"
+        timeout 5 adb devices -l || true
+        next_status=$((SECONDS + 60))
     fi
     sleep 5
 done
