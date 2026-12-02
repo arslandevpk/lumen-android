@@ -240,7 +240,7 @@ class LedMatrixScene : GlScene {
             val half = COLS / 2
             val mags = if (stereo == null) spectrum else
                 requireNotNull(if (i < half) stereo.left.spectrum else stereo.right.spectrum)
-            val column = if (stereo == null || i < half) i else COLS - 1 - i
+            val column = if (stereo == null) i else i % half
             val columns = if (stereo == null) COLS else half
             val lo = column * mags.size / columns
             val n = ((column + 1) * mags.size / columns - lo).coerceAtLeast(1)

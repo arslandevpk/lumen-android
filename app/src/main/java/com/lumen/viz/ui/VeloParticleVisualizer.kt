@@ -180,7 +180,9 @@ private class VeloParticleView(
         val stereoInput = mode?.usesVeloRenderer == true && frame?.milkdropAudio?.right != null
         val inputChannels = if (stereoInput) 2 else 1
         val sourceSpectrum = frame?.spectrum
-        val spectrum = if (sourceSpectrum?.size == 128) {
+        val spectrum = if (mode == VizMode.POCKET_LED && bars.isNotEmpty()) {
+            bars
+        } else if (sourceSpectrum?.size == 128) {
             sourceSpectrum
         } else if (bars.isEmpty()) {
             EMPTY_SPECTRUM

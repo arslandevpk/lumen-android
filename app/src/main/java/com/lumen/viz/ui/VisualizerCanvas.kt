@@ -20,7 +20,6 @@ import com.lumen.viz.model.VizTheme
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import java.util.concurrent.atomic.AtomicLong
 
@@ -105,6 +104,8 @@ private fun gradient(t: Float, stops: List<Color>): Color {
     return if (x < 0.5f) lerp(stops[0], stops[1], x * 2f) else lerp(stops[1], stops[2], (x - 0.5f) * 2f)
 }
 
+private fun spectrumHeight(level: Float): Float = 0.014f + level * 0.986f
+
 private fun DrawScope.drawBars(bars: FloatArray, theme: VizTheme) {
     val n = bars.size
     if (n == 0) return
@@ -112,7 +113,7 @@ private fun DrawScope.drawBars(bars: FloatArray, theme: VizTheme) {
     for (i in 0 until n) {
         val level = bars[i].coerceIn(0f, 1f)
         val barW = slot * (0.45f + level * 0.35f)
-        val h = (0.014f + level * 0.986f) * size.height
+        val h = spectrumHeight(level) * size.height
         drawRect(
             color = gradient(i.toFloat() / (n - 1).coerceAtLeast(1), theme.stops),
             topLeft = Offset(i * slot + (slot - barW) / 2f, size.height - h),
@@ -199,12 +200,12 @@ private fun DrawScope.drawDots(bars: FloatArray, theme: VizTheme) {
     val rh = size.height / rows
     for (c in 0 until cols) {
         val level = bars[c].coerceIn(0f, 1f)
-        val lit = (level * rows).roundToInt()
+        val heightInRows = spectrumHeight(level) * rows
         val r = min(cw, rh) * (0.24f + level * 0.14f)
         val color = gradient(c.toFloat() / (cols - 1).coerceAtLeast(1), theme.stops)
         for (row in 0 until rows) {
             drawCircle(
-                color = if (row < lit) color else color.copy(alpha = 0.08f),
+                color = color.copy(alpha = color.alpha * (0.08f + 0.92f * (heightInRows - row).coerceIn(0f, 1f))),
                 radius = r,
                 center = Offset(c * cw + cw / 2f, size.height - (row + 0.5f) * rh),
             )

@@ -255,7 +255,7 @@ class AudioEngine(private val context: Context) {
 
     // ---- per-frame output ---------------------------------------------------
 
-    enum class StereoAnalysis { NONE, BANDS, SPECTRUM }
+    enum class StereoAnalysis { NONE, BANDS }
 
     fun frame(
         nowMs: Long, sens: Float, milkdrop: Boolean = false,
@@ -775,10 +775,6 @@ class AudioEngine(private val context: Context) {
                 StereoAnalysis.BANDS -> StereoVisualFeatures(
                     leftFeatures.bands(magnitudes, sampleRate / fftLength, sensitivity, elapsedMs),
                     rightFeatures.bands(rightMagnitudes, sampleRate / fftLength, sensitivity, elapsedMs),
-                )
-                StereoAnalysis.SPECTRUM -> StereoVisualFeatures(
-                    leftFeatures.spectrum(magnitudes, sensitivity, elapsedMs),
-                    rightFeatures.spectrum(rightMagnitudes, sensitivity, elapsedMs),
                 )
                 StereoAnalysis.NONE -> null
             }

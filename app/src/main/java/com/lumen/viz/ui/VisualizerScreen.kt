@@ -222,8 +222,7 @@ fun VisualizerScreen(
                     modeNow == VizMode.REFLECTIONS ||
                         modeNow.usesVeloRenderer,
                     stereoAnalysis = when (modeNow) {
-                        VizMode.CHROMATIC_DOTS -> AudioEngine.StereoAnalysis.BANDS
-                        VizMode.POCKET_LED -> AudioEngine.StereoAnalysis.SPECTRUM
+                        VizMode.CHROMATIC_DOTS, VizMode.POCKET_LED -> AudioEngine.StereoAnalysis.BANDS
                         else -> AudioEngine.StereoAnalysis.NONE
                     },
                 )
