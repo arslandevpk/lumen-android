@@ -418,7 +418,7 @@ private class VeloParticleView(
                     scene.draw(audio, timeSec, 1f)
                     if (usePost && hdrEnabled) {
                         val bloomEnabled = glowIntensity > 0f && !scene.bypassPostProcessing
-                        val punch = if (bloomEnabled && sceneMode.usesVeloBeatPulse) BeatPulse.envelope else 0f
+                        val punch = if (sceneMode.usesVeloBeatPulse) BeatPulse.envelope else 0f
                         postProcessor.present(
                             bloomIntensity = if (bloomEnabled) (1f + punch * 1.8f) * glowIntensity else 0f,
                             exposure = 1f + punch * 0.3f,
