@@ -320,8 +320,7 @@ private class VeloParticleView(
                 val first = startMs ?: input.timeMs.also { startMs = it }
                 val timeSec = (input.timeMs - first).coerceAtLeast(0L) / 1000f
                 val glowIntensity = glow.intensity
-                val usePost = postProcessor.isReady &&
-                    (!hdrEnabled || (glowIntensity > 0f && !scene.bypassPostProcessing))
+                val usePost = postProcessor.isReady
                 if (usePost) {
                     postProcessor.beginScene()
                 } else {
@@ -418,11 +417,16 @@ private class VeloParticleView(
                     lastConsumedFrameId = input.analysisFrameId
                     scene.draw(audio, timeSec, 1f)
                     if (usePost && hdrEnabled) {
-                        val punch = if (sceneMode.usesVeloBeatPulse) BeatPulse.envelope else 0f
+                        val bloomEnabled = glowIntensity > 0f && !scene.bypassPostProcessing
+                        val punch = if (bloomEnabled && sceneMode.usesVeloBeatPulse) BeatPulse.envelope else 0f
                         postProcessor.present(
-                            (1f + punch * 1.8f) * glowIntensity,
-                            1f + punch * 0.3f,
-                            0f, 1f, 1f, 1f, 1f,
+                            bloomIntensity = if (bloomEnabled) (1f + punch * 1.8f) * glowIntensity else 0f,
+                            exposure = 1f + punch * 0.3f,
+                            hueShift = 0f,
+                            saturation = VELO_MONO_SATURATION,
+                            tintR = VELO_MONO_TINT_R,
+                            tintG = VELO_MONO_TINT_G,
+                            tintB = VELO_MONO_TINT_B,
                         )
                     } else if (usePost) {
                         val isVeloMode = mode?.usesVeloRenderer == true
