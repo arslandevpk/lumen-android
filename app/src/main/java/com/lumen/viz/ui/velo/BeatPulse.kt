@@ -8,7 +8,7 @@ package com.lumen.viz.ui.velo
 import kotlin.math.max
 import kotlin.math.sqrt
 
-internal object BeatPulse {
+internal class BeatPulse {
     @Volatile
     var envelope = 0f
         private set
@@ -40,7 +40,9 @@ internal object BeatPulse {
         }
     }
 
-    private const val PUNCH_FALL = 3.5f
+    private companion object {
+        const val PUNCH_FALL = 3.5f
+    }
 }
 
 private class BassOnsetDetector {

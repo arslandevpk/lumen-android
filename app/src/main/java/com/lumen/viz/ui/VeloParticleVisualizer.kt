@@ -25,6 +25,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.lumen.viz.audio.FilePlaybackSample
 import com.lumen.viz.audio.Frame
+import com.lumen.viz.audio.MilkdropAudio
+import com.lumen.viz.audio.StereoVisualFeatures
 import com.lumen.viz.diagnostics.DiagnosticsSession
 import com.lumen.viz.model.VizMode
 import com.lumen.viz.ui.velo.BeatPulse
@@ -38,6 +40,7 @@ import com.lumen.viz.ui.velo.PcmTransient
 import kotlin.math.exp
 import kotlin.math.sin
 import com.lumen.viz.ui.velo.PostProcessor
+import com.lumen.viz.ui.velo.StereoPresetAudio
 import com.lumen.viz.ui.velo.VeloAudioRouting
 import com.lumen.viz.ui.velo.VeloRenderMetrics
 import com.lumen.viz.ui.velo.SlipstreamScene
@@ -113,6 +116,8 @@ private class VeloParticleView(
         val inputFallback: String = "none",
         val pcmRawOrProcessed: String = "unavailable",
         val sampleRateHz: Int = 0,
+        val stereoFeatures: StereoVisualFeatures? = null,
+        val stereoPcm: MilkdropAudio? = null,
     )
 
     private val latest = AtomicReference(Input(FloatArray(3), 0f, EMPTY_PCM, EMPTY_SPECTRUM, 0L))
@@ -152,7 +157,10 @@ private class VeloParticleView(
         }
         val bars = frame?.bars ?: EMPTY_BANDS
         val bands = VeloAudioRouting.groupBands(bars)
-        val pcm = if (mode?.usesVeloRenderer == true) {
+        val stereoFeatures = frame?.stereoVisualFeatures
+        val pcm = if (stereoFeatures != null) {
+            EMPTY_PCM
+        } else if (mode?.usesVeloRenderer == true) {
             val audio = frame?.milkdropAudio
             when {
                 audio != null && audio.left.isNotEmpty() -> {
@@ -191,13 +199,19 @@ private class VeloParticleView(
                 frame?.sourceName ?: "unavailable",
                 frame?.sampleStartId ?: 0, frame?.sampleEndId ?: 0,
                 frame?.requestedFftSize ?: 0, inputChannels,
-                if (stereoInput) "stereo_averaged_to_mono_before_Velo_renderer" else "mono_or_synthetic",
+                when {
+                    stereoFeatures != null -> "separate_left_right_through_renderer"
+                    stereoInput -> "stereo_averaged_to_mono_before_Velo_renderer"
+                    else -> "mono_or_synthetic"
+                },
                 frame?.inputChannelMask ?: 0,
                 frame?.inputEncoding ?: "unavailable",
                 frame?.inputImplementation ?: "unavailable",
                 frame?.inputFallback ?: "none",
-                if (pcm.isNotEmpty()) "processed_by_signalFrame_sensitivity_gain" else "no_PCM_array",
+                if (stereoFeatures != null || pcm.isNotEmpty()) "processed_by_signalFrame_sensitivity_gain" else "no_PCM_array",
                 frame?.sampleRateHz ?: 0,
+                stereoFeatures,
+                frame?.milkdropAudio?.takeIf { stereoFeatures != null },
             ),
         )
         requestRender()
@@ -234,6 +248,12 @@ private class VeloParticleView(
         private var renderedFrames = 0L
         private var lastConsumedFrameId = -1L
 
+        private val pcmTransient = PcmTransient()
+        private val beatPulse = BeatPulse()
+        private val leftTransient = PcmTransient()
+        private val rightTransient = PcmTransient()
+        private val leftBeat = BeatPulse()
+        private val rightBeat = BeatPulse()
         private var hdrFormat = "unobserved"
         private var reportedHdrSession: String? = null
         private var reportedHdrGlow: HdrGlow? = null
@@ -258,7 +278,11 @@ private class VeloParticleView(
             }
             startMs = null
             reportedFrame = false
-            PcmTransient.reset()
+            pcmTransient.reset()
+            leftTransient.reset()
+            rightTransient.reset()
+            leftBeat.reset()
+            rightBeat.reset()
             DiagnosticsSession.event("renderer_initialized", mapOf(
                 "preset" to (mode?.name ?: "INTRO"),
                 "renderer" to "velo-opengl",
@@ -270,7 +294,7 @@ private class VeloParticleView(
                 if (introScene != null) {
                     introScene.onCreated()
                 } else {
-                    if (mode?.usesVeloBeatPulse == true) BeatPulse.reset()
+                    if (mode?.usesVeloBeatPulse == true) beatPulse.reset()
                     scene = when (mode) {
                         VizMode.STARFIELD -> StarscapeScene()
                         VizMode.SLIPSTREAM -> SlipstreamScene()
@@ -309,6 +333,30 @@ private class VeloParticleView(
                 else scene.onResize(this.width, this.height, aspect)
                 postProcessor.resize(this.width, this.height)
             }
+        }
+
+        private fun stereoResponse(input: Input, preset: VizMode, timeSec: Float): StereoPresetAudio? {
+            val features = input.stereoFeatures ?: return null
+            val pcm = input.stereoPcm ?: return null
+            val right = pcm.right ?: return null
+            return StereoPresetAudio(
+                channelResponse(features.left, pcm.left, leftTransient, leftBeat, preset, timeSec),
+                channelResponse(features.right, right, rightTransient, rightBeat, preset, timeSec),
+            )
+        }
+
+        private fun channelResponse(
+            features: FloatArray, pcm: FloatArray, transient: PcmTransient, beat: BeatPulse,
+            preset: VizMode, timeSec: Float,
+        ): com.lumen.viz.ui.velo.PresetAudioResponse {
+            transient.update(pcm, timeSec)
+            val dots = preset == VizMode.CHROMATIC_DOTS
+            val intensity = if (dots) features.maxOrNull() ?: 0f else 0f
+            if (dots) beat.update(pcm, intensity, timeSec)
+            return VeloAudioRouting.forPreset(
+                preset, pcm, if (dots) VeloAudioRouting.groupBands(features) else EMPTY_BANDS,
+                if (dots) EMPTY_SPECTRUM else features, intensity, beat.envelope, beat.beatCount, transient.envelope,
+            )
         }
 
         override fun onDrawFrame(gl: GL10?) {
@@ -352,21 +400,23 @@ private class VeloParticleView(
                     drawIntro(introScene, input.timeMs / 1000f)
                     if (postProcessor.isReady) postProcessor.present(1.5f, 1f, 0f, 1f, 1f, 1f, 1f)
                 } else {
-                    PcmTransient.update(input.pcm, timeSec)
+                    pcmTransient.update(input.pcm, timeSec)
                     if (mode?.usesVeloBeatPulse == true) {
-                        BeatPulse.update(input.pcm, input.intensity, timeSec)
+                        beatPulse.update(input.pcm, input.intensity, timeSec)
                     }
                     val sceneMode = checkNotNull(mode)
+                    val stereo = stereoResponse(input, sceneMode, timeSec)
+                    val scenePunch = stereo?.let { maxOf(it.left.beat, it.right.beat) } ?: beatPulse.envelope
                     val audio = VeloAudioRouting.forPreset(
                         sceneMode,
                         input.pcm,
                         input.bands,
                         input.spectrum,
                         input.intensity,
-                        if (sceneMode.usesVeloBeatPulse) BeatPulse.envelope else 0f,
-                        if (sceneMode.usesVeloBeatPulse) BeatPulse.beatCount else 0,
-                        PcmTransient.envelope,
-                    )
+                        if (sceneMode.usesVeloBeatPulse) beatPulse.envelope else 0f,
+                        if (sceneMode.usesVeloBeatPulse) beatPulse.beatCount else 0,
+                        pcmTransient.envelope,
+                    ).copy(stereo = stereo)
                     val readsPcmArray = sceneMode == VizMode.SLIPSTREAM && audio.pcm != null
                     val pcmDerivedFeatures = when (sceneMode) {
                         VizMode.STARFIELD, VizMode.ELECTRIC_IRIS, VizMode.AUDIO_WEB,
@@ -400,7 +450,7 @@ private class VeloParticleView(
                         "resampled" to "false",
                         "fallback" to input.inputFallback,
                         "silenceSubstitution" to (
-                            input.analysisFrameId == 0L || input.pcm.isEmpty() ||
+                            input.analysisFrameId == 0L || (stereo == null && input.pcm.isEmpty()) ||
                                 input.inputFallback == "zero-valued idle frame"
                             ).toString(),
                         "inputChannels" to input.inputChannels.toString(),
@@ -412,13 +462,20 @@ private class VeloParticleView(
                         "beat" to audio.beat.toString(),
                         "beatCount" to audio.beatCount.toString(),
                         "pcmTransient" to audio.pcmTransient.toString(),
+                        "independentStereoRendering" to (stereo != null).toString(),
+                        "leftRenderedLevel" to (stereo?.left?.let { it.spectrum?.maxOrNull() ?: it.intensity }?.toString() ?: "unavailable"),
+                        "rightRenderedLevel" to (stereo?.right?.let { it.spectrum?.maxOrNull() ?: it.intensity }?.toString() ?: "unavailable"),
+                        "leftRenderedTransient" to (stereo?.left?.pcmTransient?.toString() ?: "unavailable"),
+                        "rightRenderedTransient" to (stereo?.right?.pcmTransient?.toString() ?: "unavailable"),
+                        "leftRenderedBeat" to (stereo?.left?.beat?.toString() ?: "unavailable"),
+                        "rightRenderedBeat" to (stereo?.right?.beat?.toString() ?: "unavailable"),
                         "inputReused" to (input.analysisFrameId == lastConsumedFrameId).toString(),
                     ))
                     lastConsumedFrameId = input.analysisFrameId
                     scene.draw(audio, timeSec, 1f)
                     if (usePost && hdrEnabled) {
                         val bloomEnabled = glowIntensity > 0f && !scene.bypassPostProcessing
-                        val punch = if (sceneMode.usesVeloBeatPulse) BeatPulse.envelope else 0f
+                        val punch = if (sceneMode.usesVeloBeatPulse) scenePunch else 0f
                         postProcessor.present(
                             bloomIntensity = if (bloomEnabled) (1f + punch * 1.8f) * glowIntensity else 0f,
                             exposure = 1f + punch * 0.3f,
@@ -431,7 +488,7 @@ private class VeloParticleView(
                     } else if (usePost) {
                         val isVeloMode = mode?.usesVeloRenderer == true
                         val useBeatProfile = mode?.usesVeloBeatPulse == true
-                        val punch = if (useBeatProfile) BeatPulse.envelope else 0f
+                        val punch = if (useBeatProfile) scenePunch else 0f
                         val bloomIntensity = if (isVeloMode && useBeatProfile) {
                             1f + punch * 2.2f
                         } else if (isVeloMode) {
@@ -470,6 +527,13 @@ private class VeloParticleView(
                         "format" to hdrFormat,
                         "wideBufferSelected" to (hdrFormat == "FP16" || hdrFormat == "RGBA1010102").toString(),
                         "surfaceColorSpace" to "driver_default",
+                        "graphicsApi" to "OpenGL ES 3 via GLSurfaceView and EGL",
+                        "hdrMode" to when {
+                            !hdrEnabled -> "SDR"
+                            hdrFormat == "FP16" || hdrFormat == "RGBA1010102" -> "Android HDR request + driver-default wide EGL surface"
+                            hdrFormat == "RGBA8888_SDR" -> "Android HDR request + 8-bit SDR EGL fallback"
+                            else -> "Android HDR request + unclassified EGL surface"
+                        },
                         "glow" to if (hdrEnabled) observedGlow.name else "lumen_sdr",
                     ))
                     reportedHdrSession = hdrSession

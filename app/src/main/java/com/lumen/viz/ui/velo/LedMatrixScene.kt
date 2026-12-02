@@ -60,7 +60,7 @@ class LedMatrixScene : GlScene {
             uniform vec2  u_resolution;
             uniform float u_time;
             uniform float u_dim;
-            uniform float u_pcmTransient;
+            uniform vec2  u_pcmTransient;
             uniform sampler2D u_spectrum;     // COLS x 2 : row0 bar, row1 peak
             out vec4 fragColor;
 
@@ -130,8 +130,9 @@ class LedMatrixScene : GlScene {
                 // Peak cap: gently distinct — a paler, slightly hotter shade of the
                 // bar's own colour. Kept modest so the channels don't all clamp past
                 // 1.0 and wash the cap out to flat white.
-                float capWhiteness = 0.25 + u_pcmTransient * 0.35;
-                float capGain = 1.7 + u_pcmTransient * 0.45;
+                float transient = mix(u_pcmTransient.x, u_pcmTransient.y, step(COLS_F * 0.5, ci.x));
+                float capWhiteness = 0.25 + transient * 0.35;
+                float capGain = 1.7 + transient * 0.45;
                 col = mix(col, mix(zone, PEAK_TINT, capWhiteness) * capGain, isPeak);
 
                 fragColor = vec4(col * shape * u_dim, 1.0);
@@ -200,7 +201,7 @@ class LedMatrixScene : GlScene {
         val dt = if (lastTime < 0f) 0.016f else (timeSec - lastTime).coerceIn(0f, 0.1f)
         lastTime = timeSec
 
-        val loudest = updateBallistics(requireNotNull(audio.spectrum), dt)
+        val loudest = updateBallistics(audio, dt)
         updateIdle(loudest, dt)
         uploadLevels()
 
@@ -216,7 +217,11 @@ class LedMatrixScene : GlScene {
         GLES20.glUniform2f(uResolution, width, height)
         GLES20.glUniform1f(uTime, timeSec)
         GLES20.glUniform1f(uDim, dim * idleGlow)
-        GLES20.glUniform1f(uPcmTransient, audio.pcmTransient)
+        GLES20.glUniform2f(
+            uPcmTransient,
+            audio.stereo?.left?.pcmTransient ?: audio.pcmTransient,
+            audio.stereo?.right?.pcmTransient ?: audio.pcmTransient,
+        )
 
         GLES20.glEnableVertexAttribArray(aPos)
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, quad)
@@ -226,15 +231,21 @@ class LedMatrixScene : GlScene {
 
     /** Advance each column's bar (fast attack, smooth release) and its gravity peak;
      *  returns the loudest raw column, for the idle detector. */
-    private fun updateBallistics(spectrum: FloatArray, dt: Float): Float {
-        val mags = spectrum
+    private fun updateBallistics(audio: PresetAudioResponse, dt: Float): Float {
+        val spectrum = requireNotNull(audio.spectrum)
+        val stereo = audio.stereo
         val fallRate = 1f - exp(-dt / RELEASE_TAU)
         var loudest = 0f
         for (i in 0 until COLS) {
-            val lo = i * 128 / COLS
-            val n = ((i + 1) * 128 / COLS - lo).coerceAtLeast(1)
+            val half = COLS / 2
+            val mags = if (stereo == null) spectrum else
+                requireNotNull(if (i < half) stereo.left.spectrum else stereo.right.spectrum)
+            val column = if (stereo == null || i < half) i else COLS - 1 - i
+            val columns = if (stereo == null) COLS else half
+            val lo = column * mags.size / columns
+            val n = ((column + 1) * mags.size / columns - lo).coerceAtLeast(1)
             var sum = 0f
-            for (j in lo until lo + n) sum += mags[j.coerceAtMost(127)]
+            for (j in lo until lo + n) sum += mags[j.coerceAtMost(mags.lastIndex)]
             val raw = sum / n
             loudest = max(loudest, raw)
             // Instant attack (LEDs snap straight up to the signal), smooth release.

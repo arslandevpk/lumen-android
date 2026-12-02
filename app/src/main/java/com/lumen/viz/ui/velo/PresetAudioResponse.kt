@@ -12,7 +12,10 @@ data class PresetAudioResponse(
     val pcmTransient: Float = 0f,
     val pcm: FloatArray? = null,
     val spectrum: FloatArray? = null,
+    val stereo: StereoPresetAudio? = null,
 )
+
+data class StereoPresetAudio(val left: PresetAudioResponse, val right: PresetAudioResponse)
 
 internal object VeloAudioRouting {
     fun groupBands(bars: FloatArray): FloatArray {

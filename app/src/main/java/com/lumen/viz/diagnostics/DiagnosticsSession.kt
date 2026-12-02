@@ -161,11 +161,14 @@ object DiagnosticsSession {
             "initialState" to JSONObject(initialState).toString(),
             "includeCapturedAudio" to includeCapturedAudio.toString(),
         ))
-        sampleDeviceTelemetry(context.applicationContext, session)
+        val displayId = runCatching { context.display?.displayId }.getOrNull()
+            ?: android.view.Display.DEFAULT_DISPLAY
+        sampleDeviceTelemetry(context.applicationContext, session, displayId)
         return true
     }
 
-    private fun sampleDeviceTelemetry(context: Context, session: Session) {
+    private fun sampleDeviceTelemetry(context: Context, session: Session, displayId: Int) {
+        val displays = context.getSystemService(android.hardware.display.DisplayManager::class.java)
         val handler = Handler(Looper.getMainLooper())
         val audio = context.getSystemService(AudioManager::class.java)
         val power = context.getSystemService(PowerManager::class.java)
@@ -195,6 +198,11 @@ object DiagnosticsSession {
                     battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
                         ?.takeUnless { it == Int.MIN_VALUE }
                         ?.let { fields["batteryCurrentUa"] = it.toString() }
+                    val screen = displays?.getDisplay(displayId)
+                    fields["displayId"] = displayId.toString()
+                    fields["hdrSdrRatio"] = if (Build.VERSION.SDK_INT >= 34 &&
+                        screen != null && screen.isHdrSdrRatioAvailable
+                    ) screen.hdrSdrRatio.toString() else "unavailable"
                     event("device_telemetry", fields)
                 }.onFailure { event("device_telemetry_unavailable", mapOf("reason" to it.javaClass.simpleName)) }
                 handler.postDelayed(this, 2_000)
@@ -627,6 +635,8 @@ object DiagnosticsSession {
                 .put("hdrOutput", JSONObject()
                     .put("requestedAtStart", session.initialState["hdrRequested"]?.toBooleanStrictOrNull() ?: JSONObject.NULL)
                     .put("observations", JSONArray(session.hdrOutputs.map { JSONObject(it) }))
+                    .put("displayHeadroomSource", "device_telemetry.hdrSdrRatio")
+                    .put("frameBrightnessSource", "frame-brightness.csv: normalized mean and peak decoded luma")
                     .put("displayPresentationVerified", false))
                 .put("videoMissingReason", statusReason ?: JSONObject.NULL)
                 .put("droppedQueuedRecords", session.dropped.get())

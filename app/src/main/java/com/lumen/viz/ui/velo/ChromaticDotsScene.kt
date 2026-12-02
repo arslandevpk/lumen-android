@@ -36,10 +36,16 @@ class ChromaticDotsScene : GlScene {
     private var aspect = 1f
     private var sizeScale = 1f
 
-    private var smoothedBass = 0f
-    private var smoothedMid = 0f
-    private var smoothedHigh = 0f
-    private var smoothedLoudness = 0f
+    private val leftLevels = FloatArray(4)
+    private val rightLevels = FloatArray(4)
+
+    private fun smooth(audio: PresetAudioResponse, levels: FloatArray): FloatArray {
+        levels[0] += (audio.low - levels[0]) * 0.15f
+        levels[1] += (audio.mid - levels[1]) * 0.15f
+        levels[2] += (audio.high - levels[2]) * 0.15f
+        levels[3] += (audio.intensity - levels[3]) * 0.15f
+        return levels
+    }
 
     override fun onCreated() {
         program = ShaderUtil.buildProgram(VERTEX_SHADER, FRAGMENT_SHADER)
@@ -89,23 +95,15 @@ class ChromaticDotsScene : GlScene {
         GLES20.glUniform1f(uDim, dim)
         GLES20.glUniform1f(uSizeScale, sizeScale)
 
-        val beat = audio.beat
-        val loudness = audio.intensity
-        val bass = audio.low
-        val mid = audio.mid
-        val high = audio.high
-
-        // Exponential smoothing for non-beat elements to prevent twitching
-        smoothedBass += (bass - smoothedBass) * 0.15f
-        smoothedMid += (mid - smoothedMid) * 0.15f
-        smoothedHigh += (high - smoothedHigh) * 0.15f
-        smoothedLoudness += (loudness - smoothedLoudness) * 0.15f
-
-        GLES20.glUniform1f(uBass, smoothedBass)
-        GLES20.glUniform1f(uMid, smoothedMid)
-        GLES20.glUniform1f(uHigh, smoothedHigh)
-        GLES20.glUniform1f(uLoudness, smoothedLoudness)
-        GLES20.glUniform1f(uBeat, beat)
+        val left = audio.stereo?.left ?: audio
+        val right = audio.stereo?.right ?: audio
+        val leftValues = smooth(left, leftLevels)
+        val rightValues = smooth(right, rightLevels)
+        GLES20.glUniform2f(uBass, leftValues[0], rightValues[0])
+        GLES20.glUniform2f(uMid, leftValues[1], rightValues[1])
+        GLES20.glUniform2f(uHigh, leftValues[2], rightValues[2])
+        GLES20.glUniform2f(uLoudness, leftValues[3], rightValues[3])
+        GLES20.glUniform2f(uBeat, left.beat, right.beat)
 
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
         val stride = FLOATS_PER_PARTICLE * 4
@@ -170,11 +168,11 @@ class ChromaticDotsScene : GlScene {
             uniform float u_aspect;
             uniform float u_time;
             uniform float u_sizeScale;
-            uniform float u_bass;
-            uniform float u_mid;
-            uniform float u_high;
-            uniform float u_loudness;
-            uniform float u_beat;
+            uniform vec2 u_bass;
+            uniform vec2 u_mid;
+            uniform vec2 u_high;
+            uniform vec2 u_loudness;
+            uniform vec2 u_beat;
 
             out float v_type;
             out float v_energy;
@@ -198,23 +196,24 @@ class ChromaticDotsScene : GlScene {
 
             void main() {
                 v_type = aType;
+                float rightSide = step(0.0, aTarget.x);
 
                 float energy = 0.0;
                 float speed = 1.0;
                 if (aType < 0.5) {
-                    energy = u_bass;
+                    energy = mix(u_bass.x, u_bass.y, rightSide);
                     speed = 0.5;
                 } else if (aType < 1.5) {
-                    energy = u_mid;
+                    energy = mix(u_mid.x, u_mid.y, rightSide);
                     speed = 1.0;
                 } else if (aType < 2.5) {
-                    energy = u_high;
+                    energy = mix(u_high.x, u_high.y, rightSide);
                     speed = 2.0;
                 } else if (aType < 3.5) {
-                    energy = u_loudness;
+                    energy = mix(u_loudness.x, u_loudness.y, rightSide);
                     speed = 0.8;
                 } else {
-                    energy = u_beat;
+                    energy = mix(u_beat.x, u_beat.y, rightSide);
                     speed = 3.0;
                 }
 

@@ -4,7 +4,7 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sqrt
 
-internal object PcmTransient {
+internal class PcmTransient {
     @Volatile
     var envelope = 0f
         private set
@@ -61,10 +61,12 @@ internal object PcmTransient {
         envelope += (target - envelope) * rate
     }
 
-    private const val SEGMENTS = 4
-    private const val MIN_REFERENCE_RMS = 0.015f
-    private const val RISE_THRESHOLD = 0.25f
-    private const val RISE_RANGE = 1.0f
-    private const val ATTACK_SEC = 0.018f
-    private const val RELEASE_SEC = 0.11f
+    private companion object {
+        const val SEGMENTS = 4
+        const val MIN_REFERENCE_RMS = 0.015f
+        const val RISE_THRESHOLD = 0.25f
+        const val RISE_RANGE = 1.0f
+        const val ATTACK_SEC = 0.018f
+        const val RELEASE_SEC = 0.11f
+    }
 }

@@ -50,6 +50,11 @@ data class FilePlaybackSample(
     val sensitivity: Float,
 )
 
+data class StereoVisualFeatures(
+    val left: FloatArray,
+    val right: FloatArray,
+)
+
 data class Frame(
     val bars: FloatArray,
     val wave: FloatArray,
@@ -72,6 +77,7 @@ data class Frame(
     val inputImplementation: String = "unavailable",
     val inputFallback: String = "none",
     val pcmRawOrProcessed: String = "unavailable",
+    val stereoVisualFeatures: StereoVisualFeatures? = null,
 ) {
     // The strongest smoothed band drives whole-frame motion in Pulse and Wave.
     val intensity: Float = bars.maxOrNull()?.coerceIn(0f, 1f) ?: 0f
@@ -104,6 +110,9 @@ class AudioEngine(private val context: Context) {
     private val analysisCounter = AtomicLong()
     private val streamCounter = AtomicLong()
     private val audioFeatures = AudioFeatureAnalyzer()
+    private val leftFeatures = AudioFeatureAnalyzer()
+    private val rightFeatures = AudioFeatureAnalyzer()
+    private var stereoAnalysisMode = StereoAnalysis.NONE
     private var lastInternalFrameDiagMs = 0L
     private var lastFallbackDiagMs = 0L
     private var lastFileFrameDiagNs = 0L
@@ -141,6 +150,8 @@ class AudioEngine(private val context: Context) {
         stop()
         source = src
         audioFeatures.reset()
+        leftFeatures.reset()
+        rightFeatures.reset()
         lastFrameMs = null
         return try {
             when (src) {
@@ -244,7 +255,17 @@ class AudioEngine(private val context: Context) {
 
     // ---- per-frame output ---------------------------------------------------
 
-    fun frame(nowMs: Long, sens: Float, milkdrop: Boolean = false): Frame {
+    enum class StereoAnalysis { NONE, BANDS, SPECTRUM }
+
+    fun frame(
+        nowMs: Long, sens: Float, milkdrop: Boolean = false,
+        stereoAnalysis: StereoAnalysis = StereoAnalysis.NONE,
+    ): Frame {
+        if (stereoAnalysisMode != stereoAnalysis) {
+            leftFeatures.reset()
+            rightFeatures.reset()
+            stereoAnalysisMode = stereoAnalysis
+        }
         elapsedMs = lastFrameMs?.let { (nowMs - it).coerceAtLeast(0L).toFloat() } ?: (1000f / 90f)
         lastFrameMs = nowMs
         val sourceFrame = if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
@@ -747,8 +768,20 @@ class AudioEngine(private val context: Context) {
         val leftWindow = left.copyOfRange(left.size - fftLength, left.size)
         val rightWindow = right?.copyOfRange(right.size - fftLength, right.size)
         val magnitudes = Fft.magnitudes(leftWindow)
+        var separated: StereoVisualFeatures? = null
         if (rightWindow != null) {
             val rightMagnitudes = Fft.magnitudes(rightWindow)
+            separated = when (stereoAnalysisMode) {
+                StereoAnalysis.BANDS -> StereoVisualFeatures(
+                    leftFeatures.bands(magnitudes, sampleRate / fftLength, sensitivity, elapsedMs),
+                    rightFeatures.bands(rightMagnitudes, sampleRate / fftLength, sensitivity, elapsedMs),
+                )
+                StereoAnalysis.SPECTRUM -> StereoVisualFeatures(
+                    leftFeatures.spectrum(magnitudes, sensitivity, elapsedMs),
+                    rightFeatures.spectrum(rightMagnitudes, sensitivity, elapsedMs),
+                )
+                StereoAnalysis.NONE -> null
+            }
             for (i in magnitudes.indices) {
                 val l = magnitudes[i]
                 val r = rightMagnitudes[i]
@@ -776,6 +809,7 @@ class AudioEngine(private val context: Context) {
             } else null,
             spectrum = if (milkdrop) audioFeatures.spectrum(magnitudes, sensitivity, elapsedMs) else FloatArray(0),
             sampleRateHz = sampleRate.toInt(),
+            stereoVisualFeatures = separated,
         )
     }
 

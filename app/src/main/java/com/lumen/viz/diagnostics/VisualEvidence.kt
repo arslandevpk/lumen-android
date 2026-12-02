@@ -111,53 +111,56 @@ internal object VisualEvidence {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(video.absolutePath)
-            File(output, "visual-metrics.csv").bufferedWriter().use { csv ->
-                csv.appendLine("video_pts_us,estimated_monotonic_ns,preset_epoch,region,x0,y0,x1,y1,mean_luminance,motion_energy,fingerprint")
-                val samples = pts.take(MAX_FRAMES)
-                for ((index, timestamp) in samples.withIndex()) {
-                    if (Thread.currentThread().isInterrupted || System.nanoTime() >= deadlineNs) {
-                        timeLimitReached = true
-                        break
-                    }
-                    if (index % 5 == 0) onProgress(index, samples.size)
-                    val ns = videoStartNs + (timestamp - pts.first()) * 1000
-                    while (switchIndex < switches.size && switches[switchIndex].ns <= ns) switchIndex++
-                    while (matchedIndex + 1 < audio.size &&
-                        abs(audio[matchedIndex + 1].ns - ns) <= abs(audio[matchedIndex].ns - ns)
-                    ) matchedIndex++
-                    val match = audio.getOrNull(matchedIndex)?.takeIf { abs(it.ns - ns) <= INTERVAL_US * 1000 }
-                    val before = previous?.takeIf {
-                        switchIndex == previousEpoch && ns - previousNs <= INTERVAL_US * 2_000
-                    }
-                    val preset = switches.getOrNull(switchIndex - 1)?.preset ?: initialPreset
-                    val frame = retriever.getScaledFrameAtTime(
-                        timestamp, MediaMetadataRetriever.OPTION_CLOSEST, 320, 320,
-                    )
-                    if (frame == null) {
-                        failures++
-                        continue
-                    }
-                    try {
-                        val pixels = measure(frame, before, timestamp, ns, switchIndex, csv) { region, motion ->
-                            if (match != null) {
-                                val key = Group(switchIndex, preset, match.stream, match.source, region)
-                                paired.getOrPut(key) { mutableListOf() }.add(Pairing(match.rms, motion))
-                            }
+            File(output, "frame-brightness.csv").bufferedWriter().use { brightness ->
+                brightness.appendLine("video_pts_us,estimated_monotonic_ns,preset_epoch,mean_luma_normalized,peak_luma_normalized")
+                File(output, "visual-metrics.csv").bufferedWriter().use { csv ->
+                    csv.appendLine("video_pts_us,estimated_monotonic_ns,preset_epoch,region,x0,y0,x1,y1,mean_luminance,motion_energy,fingerprint,peak_luma_normalized")
+                    val samples = pts.take(MAX_FRAMES)
+                    for ((index, timestamp) in samples.withIndex()) {
+                        if (Thread.currentThread().isInterrupted || System.nanoTime() >= deadlineNs) {
+                            timeLimitReached = true
+                            break
                         }
-                        previous = pixels
-                        previousNs = ns
-                        previousEpoch = switchIndex
-                        decoded++
-                        for (name in screenshotTargets[timestamp].orEmpty()) {
-                            val image = File(screenshots, "$name-$timestamp.jpg")
-                            if (image.outputStream().use { frame.compress(Bitmap.CompressFormat.JPEG, 90, it) }) {
-                                saved.add(name)
-                            } else {
-                                image.delete()
-                            }
+                        if (index % 5 == 0) onProgress(index, samples.size)
+                        val ns = videoStartNs + (timestamp - pts.first()) * 1000
+                        while (switchIndex < switches.size && switches[switchIndex].ns <= ns) switchIndex++
+                        while (matchedIndex + 1 < audio.size &&
+                            abs(audio[matchedIndex + 1].ns - ns) <= abs(audio[matchedIndex].ns - ns)
+                        ) matchedIndex++
+                        val match = audio.getOrNull(matchedIndex)?.takeIf { abs(it.ns - ns) <= INTERVAL_US * 1000 }
+                        val before = previous?.takeIf {
+                            switchIndex == previousEpoch && ns - previousNs <= INTERVAL_US * 2_000
                         }
-                    } finally {
-                        frame.recycle()
+                        val preset = switches.getOrNull(switchIndex - 1)?.preset ?: initialPreset
+                        val frame = retriever.getScaledFrameAtTime(
+                            timestamp, MediaMetadataRetriever.OPTION_CLOSEST, 320, 320,
+                        )
+                        if (frame == null) {
+                            failures++
+                            continue
+                        }
+                        try {
+                            val pixels = measure(frame, before, timestamp, ns, switchIndex, csv, brightness) { region, motion ->
+                                if (match != null) {
+                                    val key = Group(switchIndex, preset, match.stream, match.source, region)
+                                    paired.getOrPut(key) { mutableListOf() }.add(Pairing(match.rms, motion))
+                                }
+                            }
+                            previous = pixels
+                            previousNs = ns
+                            previousEpoch = switchIndex
+                            decoded++
+                            for (name in screenshotTargets[timestamp].orEmpty()) {
+                                val image = File(screenshots, "$name-$timestamp.jpg")
+                                if (image.outputStream().use { frame.compress(Bitmap.CompressFormat.JPEG, 90, it) }) {
+                                    saved.add(name)
+                                } else {
+                                    image.delete()
+                                }
+                            }
+                        } finally {
+                            frame.recycle()
+                        }
                     }
                 }
             }
@@ -187,6 +190,7 @@ internal object VisualEvidence {
             .put("alignment", "Estimated: first video PTS anchored at MediaRecorder.start return; offset and drift unmeasured")
             .put("audioMetric", "Captured PCM channel RMS per AudioRecord read; nearest read within 100 ms")
             .put("visualMetric", "Mean absolute luma change between consecutive sampled frames")
+            .put("brightnessMetric", "Mean and peak normalized 8-bit decoded screen-video luma, per frame and tile; not panel nits")
     }
 
     private fun transitionTargets(
@@ -235,7 +239,7 @@ internal object VisualEvidence {
 
     private fun measure(
         frame: Bitmap, previous: IntArray?, pts: Long, ns: Long, epoch: Int,
-        csv: Appendable, motionMeasured: (Int, Double) -> Unit,
+        csv: Appendable, brightness: Appendable, motionMeasured: (Int, Double) -> Unit,
     ): IntArray {
         val w = frame.width
         val h = frame.height
@@ -245,6 +249,9 @@ internal object VisualEvidence {
             val rgb = luma[i]
             luma[i] = (54 * (rgb shr 16 and 255) + 183 * (rgb shr 8 and 255) + 19 * (rgb and 255)) shr 8
         }
+        val frameMean = luma.average() / 255.0
+        val framePeak = (luma.maxOrNull() ?: 0) / 255.0
+        brightness.appendLine(listOf(pts, ns, epoch, frameMean, framePeak).joinToString(","))
         for (row in 0 until GRID) for (column in 0 until GRID) {
             val region = row * GRID + column
             val x0 = w * column / GRID
@@ -253,18 +260,20 @@ internal object VisualEvidence {
             val y1 = h * (row + 1) / GRID
             val checksum = CRC32()
             var sum = 0L
+            var peak = 0
             var change = 0L
             for (y in y0 until y1) for (x in x0 until x1) {
                 val index = y * w + x
                 val value = luma[index]
                 checksum.update(value)
                 sum += value
+                peak = maxOf(peak, value)
                 if (previous?.size == luma.size) change += abs(value - previous[index])
             }
             val scale = (x1 - x0) * (y1 - y0) * 255.0
             val motion = if (previous?.size == luma.size) change / scale else null
             csv.appendLine(listOf(pts, ns, epoch, region, x0, y0, x1, y1,
-                sum / scale, motion ?: "", checksum.value.toString(16)).joinToString(","))
+                sum / scale, motion ?: "", checksum.value.toString(16), peak / 255.0).joinToString(","))
             if (motion != null) motionMeasured(region, motion)
         }
         return luma

@@ -382,6 +382,9 @@ class MainActivity : ComponentActivity() {
             if (!DiagnosticsSession.start(this, initialState + mapOf(
                 "hdrRequested" to (hdrEnabled && hdrAvailable).toString(),
                 "hdrGlow" to hdrGlow.name,
+                "hdrWindowApi" to "android.view.Window.setColorMode",
+                "hdrWindowColorMode" to hdrWindowColorModeName(),
+                "windowBrightnessOverride" to window.attributes.screenBrightness.toString(),
             ), includeCapturedAudio)) {
                 error = DiagnosticsSession.status.value.message
                 return
@@ -461,6 +464,9 @@ class MainActivity : ComponentActivity() {
         ))
     }
 
+    private fun hdrWindowColorModeName(): String =
+        if (window.colorMode == android.content.pm.ActivityInfo.COLOR_MODE_HDR) "COLOR_MODE_HDR" else "COLOR_MODE_DEFAULT"
+
     private fun applyHdrDisplay() {
         val screen = display
         hdrAvailable = screen?.isHdr == true
@@ -476,6 +482,13 @@ class MainActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 35) window.setDesiredHdrHeadroom(if (useHdr) 0f else 1f)
         DiagnosticsSession.event("hdr_display_requested", mapOf(
             "enabled" to useHdr.toString(),
+            "api" to "android.view.Window.setColorMode",
+            "windowColorMode" to hdrWindowColorModeName(),
+            "windowBrightnessOverride" to window.attributes.screenBrightness.toString(),
+            "headroomApi" to if (Build.VERSION.SDK_INT >= 35) "android.view.Window.setDesiredHdrHeadroom" else "unavailable",
+            "desiredHeadroomRequest" to if (Build.VERSION.SDK_INT >= 35) {
+                if (useHdr) "system_default" else "1.0"
+            } else "unavailable",
             "glow" to hdrGlow.name,
             "displayHdrTypes" to (screen?.hdrCapabilities?.supportedHdrTypes ?: intArrayOf()).joinToString(","),
             "preferredWideGamut" to (screen?.preferredWideGamutColorSpace?.name ?: "unavailable"),
