@@ -1,4 +1,4 @@
-name: MilkDrop Presets Validate & Electron Setup
+name: MilkDrop Presets Validate & Render
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
       - presets/milk
 
 jobs:
-  validate-and-prepare:
+  validate-and-render:
     runs-on: ubuntu-latest
 
     steps:
@@ -48,11 +48,124 @@ jobs:
             }
           '
 
-      - name: Clone & inspect jberg/milkdrop-editor-electron
+      - name: Install butterchurn, milkdrop-preset-converter, and Playwright
         run: |
-          git clone --depth 1 https://github.com/jberg/milkdrop-editor-electron.git /tmp/milkdrop-editor-electron
-          cat /tmp/milkdrop-editor-electron/README.md
-          cat /tmp/milkdrop-editor-electron/package.json
+          mkdir -p /tmp/render
+          cd /tmp/render
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund butterchurn milkdrop-preset-converter playwright
+          npx playwright install chromium
+
+      - name: Render all .milk presets with headless Chromium + SwiftShader
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/screenshots"
+          node << 'EOF'
+          const fs = require("fs");
+          const path = require("path");
+          const { chromium } = require("/tmp/render/node_modules/playwright");
+          const converter = require("/tmp/render/node_modules/milkdrop-preset-converter/dist/milkdrop-preset-converter-node.min.js");
+
+          const workspace = process.env.GITHUB_WORKSPACE;
+          const outDir = path.join(workspace, "screenshots");
+          const butterchurnPath = require.resolve("/tmp/render/node_modules/butterchurn/lib/butterchurn.min.js");
+
+          const milkFiles = fs.readdirSync(workspace).filter(f => f.endsWith(".milk")).sort();
+          console.log("Rendering presets:", milkFiles);
+
+          (async () => {
+            const browser = await chromium.launch({
+              headless: true,
+              args: [
+                "--no-sandbox",
+                "--disable-setuid-sandbox",
+                "--use-gl=angle",
+                "--use-angle=swiftshader",
+                "--enable-webgl",
+                "--enable-unsafe-swiftshader",
+                "--ignore-gpu-blocklist"
+              ]
+            });
+
+            const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+            await page.setContent(`
+              <!doctype html>
+              <html>
+                <body style="margin:0;background:#000;overflow:hidden;">
+                  <canvas id="canvas" width="800" height="600"></canvas>
+                </body>
+              </html>
+            `);
+            await page.addScriptTag({ path: butterchurnPath });
+
+            for (const file of milkFiles) {
+              const milkText = fs.readFileSync(path.join(workspace, file), "utf8");
+              const parts = converter.splitPreset(milkText);
+              const converted = converter.convertPresetMap(parts, false);
+
+              await page.evaluate((preset) => {
+                const canvas = document.getElementById("canvas");
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioCtx();
+                const visualizer = window.butterchurn.default.createVisualizer(ctx, canvas, {
+                  width: 800,
+                  height: 600,
+                  pixelRatio: 1
+                });
+
+                // Feed a synthetic audio signal so bass/mid/treb react visibly
+                const osc = ctx.createOscillator();
+                osc.type = "sawtooth";
+                osc.frequency.value = 110;
+                const gain = ctx.createGain();
+                gain.gain.value = 0.8;
+                osc.connect(gain);
+                visualizer.connectAudio(gain);
+                osc.start();
+
+                visualizer.loadPreset(preset, 0.0);
+                for (let i = 0; i < 60; i++) {
+                  visualizer.render();
+                }
+                osc.stop();
+                ctx.close();
+              }, converted);
+
+              const pngName = file.replace(/\.milk$/, ".png");
+              const pngPath = path.join(outDir, pngName);
+              await page.locator("#canvas").screenshot({ path: pngPath });
+              console.log("Saved screenshot:", pngName);
+            }
+
+            await browser.close();
+          })().catch(err => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
+
+      - name: Upload preset00_original.png
+        uses: actions/upload-artifact@v4
+        with:
+          name: preset00_original
+          path: screenshots/preset00_original.png
+
+      - name: Upload preset01_smooth_hypnotic.png
+        uses: actions/upload-artifact@v4
+        with:
+          name: preset01_smooth_hypnotic
+          path: screenshots/preset01_smooth_hypnotic.png
+
+      - name: Upload preset02_high_energy.png
+        uses: actions/upload-artifact@v4
+        with:
+          name: preset02_high_energy
+          path: screenshots/preset02_high_energy.png
+
+      - name: Upload preset03_modern_twist.png
+        uses: actions/upload-artifact@v4
+        with:
+          name: preset03_modern_twist
+          path: screenshots/preset03_modern_twist.png
 
       - name: Upload .milk preset variants as artifact
         uses: actions/upload-artifact@v4
