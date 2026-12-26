@@ -1,0 +1,61 @@
+name: MilkDrop Presets Validate & Electron Setup
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - presets/milk
+
+jobs:
+  validate-and-prepare:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout presets/milk branch
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate .milk presets with jberg/milkdrop-preset-utils
+        run: |
+          git clone --depth 1 https://github.com/jberg/milkdrop-preset-utils.git /tmp/milk-utils
+          cd /tmp/milk-utils
+          npm install --no-audit --no-fund --silent lodash
+          node -e '
+            const fs = require("fs");
+            const constants = fs.readFileSync("src/constants.js", "utf8").replace("export const varMap", "const varMap") + "\nmodule.exports = { varMap };";
+            const modConst = { exports: {} };
+            new Function("module", "exports", constants)(modConst, modConst.exports);
+            const src = fs.readFileSync("src/index.js", "utf8")
+              .replace(/import _ from "lodash";/, "const _ = require(\"lodash\");")
+              .replace(/import \{ varMap \} from "\.\/constants";/, "const { varMap } = modConst.exports;")
+              .replace(/export function /g, "function ")
+              + "\nmodule.exports = { splitPreset };";
+            const mod = { exports: {} };
+            new Function("require", "module", "exports", "modConst", src)(require, mod, mod.exports, modConst);
+
+            const files = fs.readdirSync(process.env.GITHUB_WORKSPACE).filter(f => f.endsWith(".milk")).sort();
+            if (files.length === 0) {
+              throw new Error("No .milk files found!");
+            }
+            for (const f of files) {
+              const milk = fs.readFileSync(process.env.GITHUB_WORKSPACE + "/" + f, "utf8");
+              const parsed = mod.exports.splitPreset(milk);
+              console.log(f, "=> OK | version:", parsed.presetVersion, "| perFrame:", parsed.perFrame.split("\n").length, "| perVertex:", parsed.perVertex.split("\n").length);
+            }
+          '
+
+      - name: Clone & inspect jberg/milkdrop-editor-electron
+        run: |
+          git clone --depth 1 https://github.com/jberg/milkdrop-editor-electron.git /tmp/milkdrop-editor-electron
+          cat /tmp/milkdrop-editor-electron/README.md
+          cat /tmp/milkdrop-editor-electron/package.json
+
+      - name: Upload .milk preset variants as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: milkdrop-presets-milk
+          path: "*.milk"
