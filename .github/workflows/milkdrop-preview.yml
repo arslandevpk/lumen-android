@@ -99,7 +99,7 @@ jobs:
 
             for (const file of milkFiles) {
               const milkText = fs.readFileSync(path.join(workspace, file), "utf8");
-              const converted = converter.convertPreset(milkText);
+              const converted = await converter.convertPreset(milkText);
 
               await page.evaluate((preset) => {
                 const canvas = document.getElementById("canvas");
