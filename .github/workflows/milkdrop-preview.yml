@@ -86,12 +86,12 @@ jobs:
               ]
             });
 
-            const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+            const page = await browser.newPage({ viewport: { width: 1080, height: 1920 } });
             await page.setContent(`
               <!doctype html>
               <html>
                 <body style="margin:0;background:#000;overflow:hidden;">
-                  <canvas id="canvas" width="800" height="600"></canvas>
+                  <canvas id="canvas" width="1080" height="1920"></canvas>
                 </body>
               </html>
             `);
@@ -106,8 +106,8 @@ jobs:
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
                 const ctx = new AudioCtx();
                 const visualizer = window.butterchurn.default.createVisualizer(ctx, canvas, {
-                  width: 800,
-                  height: 600,
+                  width: 1080,
+                  height: 1920,
                   pixelRatio: 1
                 });
 
@@ -122,8 +122,9 @@ jobs:
                 osc.start();
 
                 visualizer.loadPreset(preset, 0.0);
-                for (let i = 0; i < 60; i++) {
-                  visualizer.render();
+                // Step 90 frames at 1/90s (1 second at 90fps) before capturing the still PNG
+                for (let i = 0; i < 90; i++) {
+                  visualizer.render({ elapsedTime: 1 / 90 });
                 }
                 osc.stop();
                 ctx.close();
