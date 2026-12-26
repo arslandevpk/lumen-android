@@ -63,7 +63,7 @@ jobs:
           const fs = require("fs");
           const path = require("path");
           const { chromium } = require("/tmp/render/node_modules/playwright");
-          const converter = require("/tmp/render/node_modules/milkdrop-preset-converter/dist/milkdrop-preset-converter-node.min.js");
+          const converter = require("/tmp/render/node_modules/milkdrop-preset-converter");
 
           const workspace = process.env.GITHUB_WORKSPACE;
           const outDir = path.join(workspace, "screenshots");
