@@ -772,7 +772,8 @@ void VulkanPresetRenderer::render(const float *monoPcm, size_t pcmCount,
                                   float intensity, int32_t sampleRateHz,
                                   int64_t frameTimeNanos) {
 
-  if (!initialized_ || !width_ || !height_)
+  if (!initialized_) throw std::runtime_error("Renderer inactive");
+  if (!width_ || !height_)
     return;
   try {
     if (dirty)
@@ -789,7 +790,16 @@ void VulkanPresetRenderer::render(const float *monoPcm, size_t pcmCount,
     if (lastFrameTimeNanos_ > 0 && frameTimeNanos > lastFrameTimeNanos_)
       elapsedTime_ += (frameTimeNanos - lastFrameTimeNanos_) * 1e-9;
     lastFrameTimeNanos_ = frameTimeNanos;
-    check(vkWaitForFences(device_, 1, &fence, VK_TRUE, UINT64_MAX));
+    // Drop a late frame before acquiring an image or touching mapped data.
+    // Persistent stalls are fatal and must reach the controller.
+    const auto wait = vkWaitForFences(device_, 1, &fence, VK_TRUE, 50000000ULL);
+    if (wait == VK_TIMEOUT) {
+      if (++lateFrames_ >= 10)
+        throw std::runtime_error("GPU fence timed out repeatedly");
+      return;
+    }
+    lateFrames_ = 0;
+    check(wait);
     uint32_t i;
     auto r = vkAcquireNextImageKHR(device_, swapchain_, 100000000, available,
                                    VK_NULL_HANDLE, &i);
@@ -831,7 +841,7 @@ void VulkanPresetRenderer::render(const float *monoPcm, size_t pcmCount,
       check(r);
   } catch (const std::exception &e) {
     LOGE("%s", e.what());
-    cleanup();
+    throw;
   }
 }
 void VulkanPresetRenderer::release() { cleanup(); }
@@ -888,10 +898,21 @@ extern "C" JNIEXPORT void JNICALL Java_com_lumen_viz_ui_VulkanNative_render(
   auto pcm = count ? env->GetFloatArrayElements(monoPcm, nullptr) : nullptr;
   if (count && !pcm)
     return;
-  r->render(pcm, count, nullptr, 0, levels, bins, intensity, sampleRateHz,
-            frameTimeNanos);
+  // Preserve the void JNI descriptor. Kotlin owns teardown after failure.
+  bool failed = false;
+  try {
+    r->render(pcm, count, nullptr, 0, levels, bins, intensity, sampleRateHz,
+              frameTimeNanos);
+  } catch (...) {
+    failed = true;
+  }
   if (pcm)
     env->ReleaseFloatArrayElements(monoPcm, pcm, JNI_ABORT);
+  if (failed && !env->ExceptionCheck()) {
+    auto error = env->FindClass("java/lang/IllegalStateException");
+    if (error)
+      env->ThrowNew(error, "Vulkan frame failed; see lumen_vulkan log");
+  }
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_lumen_viz_ui_VulkanNative_destroy(

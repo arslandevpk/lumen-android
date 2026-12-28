@@ -37,3 +37,7 @@ Termux Android Clang 21.1.8 linked ARM64 with no undefined symbols. Four JNI exp
 - Android-framework-dependent compilation of `VulkanRenderController.kt` and `VulkanVisualizerView.kt` (requires Android SDK / Compose compiler plugin in Gradle).
 - Pinned NDK (`27.2.12479018`) CMake build and APK packaging.
 - Android device/emulator runtime lifecycle, rotation, audio/silence, preset switching, and Vulkan hardware rendering verification.
+
+## Codex post-2B
+Termux clang++ -std=c++17 -Wall -Werror -fPIC -shared -Wl,--no-undefined src/cpp/*.cpp -landroid -llog -lvulkan (temporary output) exited 0. nm -D confirmed four exports.
+K2JVMCompiler 2.0.21 -jvm-target 17 with temporary compile-only Android stubs, including controller and excluding Compose view, exited 0. JUnitCore 4.13.2 ran all three suites twice, 32/32 both times. javap -s confirmed native descriptors. No real SDK, Compose, GPU error injection or runtime test. Chunk has no configured validation commands. Manual checks used for this local checkpoint.

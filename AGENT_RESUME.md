@@ -11,3 +11,6 @@
 - Then inspect VulkanVisualizerView.kt and follow the checklist in order. Preserve native ABI, single-thread ownership, independent PCM analysis and module boundaries.
 - Validation — native baseline evidence in VALIDATION_LOG.md. Android-facing implementation remains unverified.
 - Replacement agents — git and current files take precedence over stale notes. Never reset or recreate these documents. Record partial work, changed paths, exact next edit and pending errors before moving on. Keep completed milestones intact.
+
+## Codex review after 0141039
+Native frame error reporting and controller follow-up completed. See latest handoff and validation log. Next is Copilot integration and pinned Android build. Device verification remains pending.

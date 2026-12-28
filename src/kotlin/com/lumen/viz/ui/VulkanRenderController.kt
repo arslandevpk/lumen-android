@@ -229,17 +229,18 @@ class VulkanRenderController(
         val handler = ensureThread() ?: return
         val expectedEpoch = teardownEpoch.get()
         postOrLog(handler) {
-            if (released.get() || teardownTimedOut.get() || expectedEpoch != teardownEpoch.get()) {
+            if (released.get() || teardownTimedOut.get()) {
                 return@postOrLog
             }
             if (stateMachine.onResume()) {
                 syncAudioPauseStateOnThread()
             }
+            if (expectedEpoch != teardownEpoch.get()) return@postOrLog
             if (nativeHandle == 0L && stateMachine.canInitializeNative) {
                 initializeNativeOnThread()
             }
             if (stateMachine.shouldScheduleFrames) {
-                applyResizeIfNeededOnThread()
+                if (!applyResizeIfNeededOnThread()) return@postOrLog
                 emitState(VulkanRenderState.Rendering(stateMachine.preset))
                 scheduleNextFrameOnThread()
             }
@@ -270,7 +271,7 @@ class VulkanRenderController(
                 initializeNativeOnThread()
             }
             if (stateMachine.shouldScheduleFrames) {
-                applyResizeIfNeededOnThread()
+                if (!applyResizeIfNeededOnThread()) return@postOrLog
                 emitState(VulkanRenderState.Rendering(stateMachine.preset))
                 scheduleNextFrameOnThread()
             }
@@ -301,8 +302,7 @@ class VulkanRenderController(
             }
             if (targetPreset == null ||
                 released.get() ||
-                teardownTimedOut.get() ||
-                expectedEpoch != teardownEpoch.get()
+                teardownTimedOut.get()
             ) {
                 return@postOrLog
             }
@@ -311,6 +311,7 @@ class VulkanRenderController(
             }
             cancelFrameCallbackOnThread()
             destroyNativeOnThread()
+            if (expectedEpoch != teardownEpoch.get()) return@postOrLog
             if (stateMachine.canInitializeNative && activeSurface?.isValid == true) {
                 initializeNativeOnThread()
                 scheduleNextFrameOnThread()
@@ -672,6 +673,7 @@ class VulkanRenderController(
         }
 
         val audioFrame = audioBridge.consumeForFrame(timestamp)
+        if (released.get() || callbackEpoch != teardownEpoch.get()) return
         try {
             VulkanNative.render(
                 handle = handle,
@@ -727,7 +729,7 @@ class VulkanRenderController(
         if (currentState == state) return
         currentState = state
         val listener = onStateChanged ?: return
-        val deliver = {
+        val deliver: () -> Unit = {
             try {
                 listener.invoke(state)
             } catch (t: Throwable) {

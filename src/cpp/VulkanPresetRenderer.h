@@ -27,6 +27,7 @@ public:
   void release();
 
 private:
+  unsigned lateFrames_ = 0;
   AudioDSPProcessor dsp;
   VkInstance instance_{};
   VkPhysicalDevice physicalDevice_{};
