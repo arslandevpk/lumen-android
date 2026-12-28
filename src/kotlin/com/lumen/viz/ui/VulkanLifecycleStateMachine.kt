@@ -4,15 +4,21 @@ package com.lumen.viz.ui
  * Pure-Kotlin lifecycle and frame-scheduling state machine for the Vulkan
  * visualization subsystem.
  *
- * Kept free of Android framework types so lifecycle transitions, generation
- * gating, duplicate callback prevention, and preset switching rules can be
- * exercised in standalone JVM unit tests.
+ * Tracks activity lifecycle resume state and window visibility independently
+ * so neither event can override the other. Also tracks the dimensions last
+ * applied to the active native handle to eliminate redundant native resizes.
+ *
+ * Kept free of Android framework types so lifecycle transitions, visibility
+ * gating, generation checks, duplicate callback prevention, and preset
+ * switching rules can be exercised in standalone JVM unit tests.
  *
  * Threading: callers must serialize access (in production, all mutations run
  * on the dedicated `LumenVulkanRender` thread).
  */
 internal class VulkanLifecycleStateMachine(
     initialPreset: VulkanPreset = VulkanPreset.NEBULA_TUNNEL,
+    initialActivityResumed: Boolean = true,
+    initialWindowVisible: Boolean = true,
 ) {
     var preset: VulkanPreset = initialPreset
         private set
@@ -26,8 +32,27 @@ internal class VulkanLifecycleStateMachine(
     var height: Int = 0
         private set
 
-    var isPaused: Boolean = false
+    var appliedNativeWidth: Int = -1
         private set
+
+    var appliedNativeHeight: Int = -1
+        private set
+
+    var isActivityResumed: Boolean = initialActivityResumed
+        private set
+
+    var isWindowVisible: Boolean = initialWindowVisible
+        private set
+
+    /**
+     * Backwards-compatible alias indicating the controller is paused due to
+     * either activity pause or window invisibility.
+     */
+    val isPaused: Boolean
+        get() = !isEffectivelyActive
+
+    val isEffectivelyActive: Boolean
+        get() = !isReleased && isActivityResumed && isWindowVisible
 
     var isReleased: Boolean = false
         private set
@@ -51,10 +76,18 @@ internal class VulkanLifecycleStateMachine(
         get() = width > 0 && height > 0
 
     val canInitializeNative: Boolean
-        get() = !isReleased && hasSurface && !hasNativeHandle && !hasFailed
+        get() = isEffectivelyActive && hasSurface && !hasNativeHandle && !hasFailed
 
     val shouldScheduleFrames: Boolean
-        get() = !isReleased && !isPaused && hasSurface && hasValidSize && hasNativeHandle && !hasFailed
+        get() = isEffectivelyActive && hasSurface && hasValidSize && hasNativeHandle && !hasFailed
+
+    fun needsNativeResize(): Boolean =
+        hasNativeHandle && hasValidSize && (width != appliedNativeWidth || height != appliedNativeHeight)
+
+    fun markNativeSizeApplied(appliedWidth: Int, appliedHeight: Int) {
+        appliedNativeWidth = appliedWidth
+        appliedNativeHeight = appliedHeight
+    }
 
     fun onSurfaceCreated(): Long {
         if (isReleased) return surfaceGeneration
@@ -62,6 +95,7 @@ internal class VulkanLifecycleStateMachine(
         hasFailed = false
         frameCallbackScheduled = false
         lastFrameTimeNanos = 0L
+        resetAppliedNativeSize()
         return ++surfaceGeneration
     }
 
@@ -72,6 +106,9 @@ internal class VulkanLifecycleStateMachine(
         val changed = w != width || h != height
         width = w
         height = h
+        if (w == 0 || h == 0) {
+            frameCallbackScheduled = false
+        }
         return changed
     }
 
@@ -82,6 +119,7 @@ internal class VulkanLifecycleStateMachine(
         frameCallbackScheduled = false
         lastFrameTimeNanos = 0L
         hasFailed = false
+        resetAppliedNativeSize()
         return ++surfaceGeneration
     }
 
@@ -89,6 +127,7 @@ internal class VulkanLifecycleStateMachine(
         if (isReleased) return
         hasNativeHandle = succeeded
         hasFailed = !succeeded
+        resetAppliedNativeSize()
         if (!succeeded) {
             frameCallbackScheduled = false
         }
@@ -98,6 +137,7 @@ internal class VulkanLifecycleStateMachine(
         hasNativeHandle = false
         frameCallbackScheduled = false
         lastFrameTimeNanos = 0L
+        resetAppliedNativeSize()
     }
 
     fun onNativeFailure() {
@@ -105,19 +145,31 @@ internal class VulkanLifecycleStateMachine(
         frameCallbackScheduled = false
     }
 
-    fun onPause(): Boolean {
-        if (isPaused) return false
-        isPaused = true
-        frameCallbackScheduled = false
+    fun setActivityResumed(resumed: Boolean): Boolean {
+        if (isReleased || isActivityResumed == resumed) return false
+        isActivityResumed = resumed
+        if (!isEffectivelyActive) {
+            frameCallbackScheduled = false
+        } else {
+            lastFrameTimeNanos = 0L
+        }
         return true
     }
 
-    fun onResume(): Boolean {
-        if (!isPaused || isReleased) return false
-        isPaused = false
-        lastFrameTimeNanos = 0L
+    fun setWindowVisible(visible: Boolean): Boolean {
+        if (isReleased || isWindowVisible == visible) return false
+        isWindowVisible = visible
+        if (!isEffectivelyActive) {
+            frameCallbackScheduled = false
+        } else {
+            lastFrameTimeNanos = 0L
+        }
         return true
     }
+
+    fun onPause(): Boolean = setActivityResumed(false)
+
+    fun onResume(): Boolean = setActivityResumed(true)
 
     /**
      * Switches to [newPreset]. Returns `true` if the preset actually changed
@@ -129,6 +181,7 @@ internal class VulkanLifecycleStateMachine(
         hasFailed = false
         frameCallbackScheduled = false
         lastFrameTimeNanos = 0L
+        resetAppliedNativeSize()
         surfaceGeneration++
         return true
     }
@@ -139,9 +192,11 @@ internal class VulkanLifecycleStateMachine(
         hasSurface = false
         width = 0
         height = 0
-        isPaused = true
+        isActivityResumed = false
+        isWindowVisible = false
         frameCallbackScheduled = false
         hasFailed = false
+        resetAppliedNativeSize()
         return ++surfaceGeneration
     }
 
@@ -182,5 +237,10 @@ internal class VulkanLifecycleStateMachine(
 
     fun clearFrameSchedule() {
         frameCallbackScheduled = false
+    }
+
+    private fun resetAppliedNativeSize() {
+        appliedNativeWidth = -1
+        appliedNativeHeight = -1
     }
 }

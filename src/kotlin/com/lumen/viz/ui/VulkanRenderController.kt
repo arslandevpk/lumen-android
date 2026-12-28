@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.AssetManager
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -12,6 +13,32 @@ import android.view.Surface
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Outcome of a synchronous teardown request executed on the render thread.
+ */
+enum class VulkanTeardownResult {
+    /** Native resources were destroyed on the owning render thread. */
+    COMPLETED,
+
+    /** No live render thread existed when teardown was requested. */
+    NO_THREAD,
+
+    /** The render thread rejected the teardown task (e.g. shutting down). */
+    POST_REJECTED,
+
+    /** Calling thread was interrupted while waiting for render-thread teardown. */
+    INTERRUPTED,
+
+    /**
+     * Render thread did not complete teardown within the bounded wait.
+     * Callers must NOT assume the native renderer has finished touching the
+     * Surface (native blocking Vulkan calls such as `vkWaitForFences` cannot
+     * be preempted from Kotlin).
+     */
+    TIMED_OUT,
+}
 
 /**
  * Owns the dedicated Vulkan rendering thread, Choreographer frame pacing,
@@ -22,12 +49,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   execute exclusively on [renderThread].
  * - `Choreographer` is obtained on [renderThread] so frame callbacks run
  *   serialized with lifecycle operations and never touch the Android main thread.
- * - [onSurfaceDestroyed] and [release] synchronously drain teardown on the
- *   render thread (bounded by [TEARDOWN_TIMEOUT_MS]) before returning, ensuring
- *   native resources are destroyed before Android releases the underlying
- *   [Surface].
+ * - An atomic [teardownEpoch] is incremented **immediately on the caller thread**
+ *   when teardown begins so no queued frame callback or pending lifecycle task
+ *   can start new native work while teardown is waiting to run.
+ * - [onSurfaceDestroyed] and [release] never hold [threadLock] while waiting
+ *   and return an explicit [VulkanTeardownResult]. Timeouts are never reported
+ *   as successful teardown.
  * - A strong reference to [AssetManager] is held for the entire lifetime of any
  *   nonzero native handle, satisfying `AAssetManager*` lifetime requirements.
+ * - State callbacks are dispatched asynchronously to the Android main looper
+ *   with exception isolation so render threads never block on UI listeners.
  */
 class VulkanRenderController(
     context: Context,
@@ -37,8 +68,23 @@ class VulkanRenderController(
 ) {
     // Hold application-scoped AssetManager to avoid leaking an Activity Context.
     private val appAssets: AssetManager = context.applicationContext.assets
+    private val mainHandler: Handler? = Looper.getMainLooper()?.let { Handler(it) }
     private val stateMachine = VulkanLifecycleStateMachine(initialPreset)
     private val released = AtomicBoolean(false)
+    private val teardownTimedOut = AtomicBoolean(false)
+
+    // Bumped immediately on the caller thread when surface teardown or release
+    // starts, preventing any queued render/create/resize task from executing.
+    private val teardownEpoch = AtomicLong(0L)
+
+    // Latest-value coalesced requests (avoids unbounded queue growth under rapid events).
+    private val latestPresetLock = Any()
+    private var pendingPreset: VulkanPreset? = null
+    private val resizeLock = Any()
+    private var pendingResizeWidth: Int = -1
+    private var pendingResizeHeight: Int = -1
+    private var resizeTaskPosted: Boolean = false
+    private var presetTaskPosted: Boolean = false
 
     private val threadLock = Any()
     private var renderThread: HandlerThread? = null
@@ -50,9 +96,10 @@ class VulkanRenderController(
     private var activeSurface: Surface? = null
     private var retainedAssets: AssetManager? = null
     private var scheduledGeneration: Long = 0L
+    private var scheduledEpoch: Long = 0L
 
     private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
-        onDoFrame(scheduledGeneration, frameTimeNanos)
+        onDoFrame(scheduledGeneration, scheduledEpoch, frameTimeNanos)
     }
 
     @Volatile
@@ -60,12 +107,12 @@ class VulkanRenderController(
         private set
 
     fun start() {
-        if (released.get()) return
+        if (released.get() || teardownTimedOut.get()) return
         ensureThread()
     }
 
     fun onSurfaceCreated(surface: Surface) {
-        if (released.get()) return
+        if (released.get() || teardownTimedOut.get()) return
         val handler = ensureThread() ?: run {
             emitState(
                 VulkanRenderState.Failed(
@@ -76,8 +123,11 @@ class VulkanRenderController(
             )
             return
         }
-        handler.post {
-            if (released.get()) return@post
+        val expectedEpoch = teardownEpoch.get()
+        postOrLog(handler) {
+            if (released.get() || teardownTimedOut.get() || expectedEpoch != teardownEpoch.get()) {
+                return@postOrLog
+            }
             if (!surface.isValid) {
                 emitState(
                     VulkanRenderState.Failed(
@@ -86,63 +136,69 @@ class VulkanRenderController(
                         preset = stateMachine.preset,
                     ),
                 )
-                return@post
+                return@postOrLog
             }
 
-            // Tear down any previous handle before binding the new surface.
             cancelFrameCallbackOnThread()
             destroyNativeOnThread()
 
             activeSurface = surface
             stateMachine.onSurfaceCreated()
-            initializeNativeOnThread()
-            scheduleNextFrameOnThread()
+            if (stateMachine.canInitializeNative) {
+                initializeNativeOnThread()
+                scheduleNextFrameOnThread()
+            } else if (!stateMachine.isEffectivelyActive) {
+                emitState(VulkanRenderState.Paused(stateMachine.preset))
+            }
         }
     }
 
     fun onSurfaceChanged(width: Int, height: Int) {
-        if (released.get()) return
+        if (released.get() || teardownTimedOut.get()) return
         val handler = ensureThread() ?: return
         val safeW = width.coerceAtLeast(0)
         val safeH = height.coerceAtLeast(0)
-        handler.post {
-            if (released.get()) return@post
-            val changed = stateMachine.onSurfaceSizeChanged(safeW, safeH)
-            if (nativeHandle != 0L && changed) {
-                try {
-                    VulkanNative.resize(nativeHandle, safeW, safeH)
-                } catch (t: Throwable) {
-                    handleNativeErrorOnThread(
-                        code = VulkanErrorCode.VULKAN_INIT_FAILED,
-                        message = "Native resize failed: ${t.message}",
-                        cause = t,
-                    )
-                    return@post
-                }
+        val expectedEpoch = teardownEpoch.get()
+        val shouldPost = synchronized(resizeLock) {
+            pendingResizeWidth = safeW
+            pendingResizeHeight = safeH
+            if (resizeTaskPosted) {
+                false
+            } else {
+                resizeTaskPosted = true
+                true
             }
+        }
+        if (!shouldPost) return
 
-            if (safeW == 0 || safeH == 0) {
-                cancelFrameCallbackOnThread()
-                if (nativeHandle != 0L) {
-                    emitState(VulkanRenderState.Paused(stateMachine.preset))
-                }
-            } else if (stateMachine.shouldScheduleFrames) {
-                emitState(VulkanRenderState.Rendering(stateMachine.preset))
-                scheduleNextFrameOnThread()
-            } else if (nativeHandle == 0L && stateMachine.canInitializeNative) {
-                initializeNativeOnThread()
-                scheduleNextFrameOnThread()
+        val posted = postOrLog(handler) {
+            val w: Int
+            val h: Int
+            synchronized(resizeLock) {
+                w = pendingResizeWidth
+                h = pendingResizeHeight
+                resizeTaskPosted = false
+            }
+            if (released.get() || teardownTimedOut.get() || expectedEpoch != teardownEpoch.get()) {
+                return@postOrLog
+            }
+            applySurfaceSizeOnThread(w, h)
+        }
+        if (!posted) {
+            synchronized(resizeLock) {
+                resizeTaskPosted = false
             }
         }
     }
 
     /**
-     * Synchronously stops frame callbacks and destroys the native renderer
-     * before returning so Android does not release the underlying [Surface]
-     * while Vulkan is still using it.
+     * Immediately blocks new frame submissions via [teardownEpoch], cancels
+     * pending callbacks, and waits up to [TEARDOWN_TIMEOUT_MS] for the render
+     * thread to destroy native resources before Android releases the [Surface].
      */
-    fun onSurfaceDestroyed() {
-        runOnRenderThreadSync {
+    fun onSurfaceDestroyed(): VulkanTeardownResult {
+        val myEpoch = teardownEpoch.incrementAndGet()
+        val result = runOnRenderThreadSync {
             cancelFrameCallbackOnThread()
             destroyNativeOnThread()
             activeSurface = null
@@ -151,11 +207,13 @@ class VulkanRenderController(
                 emitState(VulkanRenderState.Idle)
             }
         }
+        handleTeardownResult(result, context = "surface destruction", epoch = myEpoch)
+        return result
     }
 
     fun onPause() {
         val handler = synchronized(threadLock) { renderHandler } ?: return
-        handler.post {
+        postOrLog(handler) {
             if (stateMachine.onPause()) {
                 audioBridge.pause()
                 cancelFrameCallbackOnThread()
@@ -167,17 +225,52 @@ class VulkanRenderController(
     }
 
     fun onResume() {
-        if (released.get()) return
+        if (released.get() || teardownTimedOut.get()) return
         val handler = ensureThread() ?: return
-        handler.post {
-            if (released.get()) return@post
+        val expectedEpoch = teardownEpoch.get()
+        postOrLog(handler) {
+            if (released.get() || teardownTimedOut.get() || expectedEpoch != teardownEpoch.get()) {
+                return@postOrLog
+            }
             if (stateMachine.onResume()) {
-                audioBridge.resume()
+                syncAudioPauseStateOnThread()
             }
             if (nativeHandle == 0L && stateMachine.canInitializeNative) {
                 initializeNativeOnThread()
             }
             if (stateMachine.shouldScheduleFrames) {
+                applyResizeIfNeededOnThread()
+                emitState(VulkanRenderState.Rendering(stateMachine.preset))
+                scheduleNextFrameOnThread()
+            }
+        }
+    }
+
+    fun setActivityResumed(resumed: Boolean) {
+        if (resumed) onResume() else onPause()
+    }
+
+    fun setWindowVisible(visible: Boolean) {
+        if (released.get() || teardownTimedOut.get()) return
+        val handler = ensureThread() ?: return
+        val expectedEpoch = teardownEpoch.get()
+        postOrLog(handler) {
+            if (released.get() || teardownTimedOut.get()) return@postOrLog
+            if (!stateMachine.setWindowVisible(visible)) return@postOrLog
+            syncAudioPauseStateOnThread()
+            if (!stateMachine.isEffectivelyActive) {
+                cancelFrameCallbackOnThread()
+                if (nativeHandle != 0L) {
+                    emitState(VulkanRenderState.Paused(stateMachine.preset))
+                }
+                return@postOrLog
+            }
+            if (expectedEpoch != teardownEpoch.get()) return@postOrLog
+            if (nativeHandle == 0L && stateMachine.canInitializeNative) {
+                initializeNativeOnThread()
+            }
+            if (stateMachine.shouldScheduleFrames) {
+                applyResizeIfNeededOnThread()
                 emitState(VulkanRenderState.Rendering(stateMachine.preset))
                 scheduleNextFrameOnThread()
             }
@@ -185,30 +278,47 @@ class VulkanRenderController(
     }
 
     fun setPreset(preset: VulkanPreset) {
-        if (released.get()) return
+        if (released.get() || teardownTimedOut.get()) return
         val handler = ensureThread() ?: return
-        handler.post {
-            if (released.get()) return@post
-            if (!stateMachine.onPresetChanged(preset)) {
-                return@post
+        val expectedEpoch = teardownEpoch.get()
+        val shouldPost = synchronized(latestPresetLock) {
+            pendingPreset = preset
+            if (presetTaskPosted) {
+                false
+            } else {
+                presetTaskPosted = true
+                true
+            }
+        }
+        if (!shouldPost) return
+
+        val posted = postOrLog(handler) {
+            val targetPreset: VulkanPreset?
+            synchronized(latestPresetLock) {
+                targetPreset = pendingPreset
+                pendingPreset = null
+                presetTaskPosted = false
+            }
+            if (targetPreset == null ||
+                released.get() ||
+                teardownTimedOut.get() ||
+                expectedEpoch != teardownEpoch.get()
+            ) {
+                return@postOrLog
+            }
+            if (!stateMachine.onPresetChanged(targetPreset)) {
+                return@postOrLog
             }
             cancelFrameCallbackOnThread()
             destroyNativeOnThread()
             if (stateMachine.canInitializeNative && activeSurface?.isValid == true) {
                 initializeNativeOnThread()
-                if (nativeHandle != 0L && stateMachine.hasValidSize) {
-                    try {
-                        VulkanNative.resize(nativeHandle, stateMachine.width, stateMachine.height)
-                    } catch (t: Throwable) {
-                        handleNativeErrorOnThread(
-                            code = VulkanErrorCode.VULKAN_INIT_FAILED,
-                            message = "Native resize after preset switch failed: ${t.message}",
-                            cause = t,
-                        )
-                        return@post
-                    }
-                }
                 scheduleNextFrameOnThread()
+            }
+        }
+        if (!posted) {
+            synchronized(latestPresetLock) {
+                presetTaskPosted = false
             }
         }
     }
@@ -217,11 +327,17 @@ class VulkanRenderController(
      * Permanently stops the controller, destroys native resources synchronously,
      * and terminates the rendering thread. Safe to call repeatedly.
      */
-    fun release() {
-        if (!released.compareAndSet(false, true)) return
+    fun release(): VulkanTeardownResult {
+        if (!released.compareAndSet(false, true)) {
+            return if (teardownTimedOut.get()) {
+                VulkanTeardownResult.TIMED_OUT
+            } else {
+                VulkanTeardownResult.COMPLETED
+            }
+        }
 
-        val threadToStop: HandlerThread?
-        runOnRenderThreadSync {
+        val myEpoch = teardownEpoch.incrementAndGet()
+        val result = runOnRenderThreadSync {
             cancelFrameCallbackOnThread()
             destroyNativeOnThread()
             activeSurface = null
@@ -230,26 +346,76 @@ class VulkanRenderController(
             choreographer = null
             emitState(VulkanRenderState.Idle)
         }
+        handleTeardownResult(result, context = "controller release", epoch = myEpoch)
 
+        val threadToStop: HandlerThread?
         synchronized(threadLock) {
             threadToStop = renderThread
             renderHandler = null
             renderThread = null
         }
 
-        threadToStop?.quitSafely()
-        if (threadToStop != null && Thread.currentThread() !== threadToStop) {
-            try {
-                threadToStop.join(TEARDOWN_TIMEOUT_MS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
+        // Only quit/join cleanly if teardown did not time out inside native code.
+        if (result != VulkanTeardownResult.TIMED_OUT && threadToStop != null) {
+            threadToStop.quitSafely()
+            if (Thread.currentThread() !== threadToStop) {
+                try {
+                    threadToStop.join(TEARDOWN_TIMEOUT_MS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+        } else if (threadToStop != null) {
+            threadToStop.quitSafely()
+        }
+        return result
+    }
+
+    private fun handleTeardownResult(
+        result: VulkanTeardownResult,
+        context: String,
+        epoch: Long,
+    ) {
+        when (result) {
+            VulkanTeardownResult.COMPLETED,
+            VulkanTeardownResult.NO_THREAD,
+            -> Unit
+
+            VulkanTeardownResult.TIMED_OUT -> {
+                teardownTimedOut.set(true)
+                val msg = "Timed out after ${TEARDOWN_TIMEOUT_MS}ms waiting for $context (epoch=$epoch); native renderer may still be accessing the surface"
+                Log.e(TAG, msg)
+                emitState(
+                    VulkanRenderState.Failed(
+                        code = VulkanErrorCode.RENDER_THREAD_FAILURE,
+                        message = msg,
+                        preset = stateMachine.preset,
+                    ),
+                )
+            }
+
+            VulkanTeardownResult.POST_REJECTED -> {
+                val msg = "Render thread rejected $context task (epoch=$epoch)"
+                Log.e(TAG, msg)
+                emitState(
+                    VulkanRenderState.Failed(
+                        code = VulkanErrorCode.RENDER_THREAD_FAILURE,
+                        message = msg,
+                        preset = stateMachine.preset,
+                    ),
+                )
+            }
+
+            VulkanTeardownResult.INTERRUPTED -> {
+                val msg = "Interrupted while waiting for $context (epoch=$epoch)"
+                Log.w(TAG, msg)
             }
         }
     }
 
     private fun ensureThread(): Handler? {
         synchronized(threadLock) {
-            if (released.get()) return null
+            if (released.get() || teardownTimedOut.get()) return null
             renderHandler?.let { return it }
 
             val thread = HandlerThread(RENDER_THREAD_NAME, Process.THREAD_PRIORITY_DISPLAY)
@@ -271,7 +437,17 @@ class VulkanRenderController(
         }
     }
 
-    private fun runOnRenderThreadSync(action: () -> Unit) {
+    private fun postOrLog(handler: Handler, action: () -> Unit): Boolean {
+        val posted = try {
+            handler.post(action)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to post task to render thread", t)
+            false
+        }
+        return posted
+    }
+
+    private fun runOnRenderThreadSync(action: () -> Unit): VulkanTeardownResult {
         val thread: HandlerThread?
         val handler: Handler?
         synchronized(threadLock) {
@@ -279,29 +455,76 @@ class VulkanRenderController(
             handler = renderHandler
         }
         if (thread == null || handler == null || !thread.isAlive) {
-            return
+            return VulkanTeardownResult.NO_THREAD
         }
         if (Thread.currentThread() === thread) {
             action()
-            return
+            return VulkanTeardownResult.COMPLETED
         }
         val latch = CountDownLatch(1)
-        val posted = handler.post {
+        val posted = postOrLog(handler) {
             try {
                 action()
             } finally {
                 latch.countDown()
             }
         }
-        if (posted) {
-            try {
-                val completed = latch.await(TEARDOWN_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                if (!completed) {
-                    Log.w(TAG, "Timed out waiting for render thread teardown after ${TEARDOWN_TIMEOUT_MS}ms")
-                }
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
+        if (!posted) {
+            return VulkanTeardownResult.POST_REJECTED
+        }
+        return try {
+            if (latch.await(TEARDOWN_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                VulkanTeardownResult.COMPLETED
+            } else {
+                VulkanTeardownResult.TIMED_OUT
             }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            VulkanTeardownResult.INTERRUPTED
+        }
+    }
+
+    private fun applySurfaceSizeOnThread(safeW: Int, safeH: Int) {
+        stateMachine.onSurfaceSizeChanged(safeW, safeH)
+        if (safeW == 0 || safeH == 0) {
+            cancelFrameCallbackOnThread()
+            if (nativeHandle != 0L) {
+                emitState(VulkanRenderState.Paused(stateMachine.preset))
+            }
+            return
+        }
+        if (nativeHandle == 0L && stateMachine.canInitializeNative) {
+            initializeNativeOnThread()
+            scheduleNextFrameOnThread()
+            return
+        }
+        if (nativeHandle != 0L && stateMachine.needsNativeResize()) {
+            if (!applyResizeIfNeededOnThread()) {
+                return
+            }
+        }
+        if (stateMachine.shouldScheduleFrames) {
+            emitState(VulkanRenderState.Rendering(stateMachine.preset))
+            scheduleNextFrameOnThread()
+        }
+    }
+
+    private fun applyResizeIfNeededOnThread(): Boolean {
+        val handle = nativeHandle
+        if (handle == 0L || !stateMachine.needsNativeResize()) return true
+        val w = stateMachine.width
+        val h = stateMachine.height
+        return try {
+            VulkanNative.resize(handle, w, h)
+            stateMachine.markNativeSizeApplied(w, h)
+            true
+        } catch (t: Throwable) {
+            handleNativeErrorOnThread(
+                code = VulkanErrorCode.VULKAN_INIT_FAILED,
+                message = "Native resize failed: ${t.message}",
+                cause = t,
+            )
+            false
         }
     }
 
@@ -369,17 +592,8 @@ class VulkanRenderController(
 
         nativeHandle = handle
         stateMachine.onNativeCreated(true)
-        if (stateMachine.hasValidSize) {
-            try {
-                VulkanNative.resize(handle, stateMachine.width, stateMachine.height)
-            } catch (t: Throwable) {
-                handleNativeErrorOnThread(
-                    code = VulkanErrorCode.VULKAN_INIT_FAILED,
-                    message = "Initial Vulkan resize failed: ${t.message}",
-                    cause = t,
-                )
-                return
-            }
+        if (!applyResizeIfNeededOnThread()) {
+            return
         }
 
         if (stateMachine.shouldScheduleFrames) {
@@ -404,6 +618,7 @@ class VulkanRenderController(
     }
 
     private fun scheduleNextFrameOnThread() {
+        if (released.get() || teardownTimedOut.get()) return
         if (!stateMachine.tryAcquireFrameSchedule()) return
         val chor = choreographer ?: try {
             Choreographer.getInstance().also { choreographer = it }
@@ -417,6 +632,7 @@ class VulkanRenderController(
             return
         }
         scheduledGeneration = stateMachine.surfaceGeneration
+        scheduledEpoch = teardownEpoch.get()
         chor.postFrameCallback(frameCallback)
     }
 
@@ -425,10 +641,18 @@ class VulkanRenderController(
         stateMachine.clearFrameSchedule()
     }
 
-    private fun onDoFrame(callbackGeneration: Long, frameTimeNanos: Long) {
+    private fun onDoFrame(
+        callbackGeneration: Long,
+        callbackEpoch: Long,
+        frameTimeNanos: Long,
+    ) {
+        if (released.get() || teardownTimedOut.get() || callbackEpoch != teardownEpoch.get()) {
+            stateMachine.clearFrameSchedule()
+            return
+        }
         val timestamp = if (frameTimeNanos > 0L) frameTimeNanos else SystemClock.elapsedRealtimeNanos()
         if (!stateMachine.onFrameCallbackFired(callbackGeneration, timestamp)) {
-            if (stateMachine.shouldScheduleFrames) {
+            if (stateMachine.shouldScheduleFrames && callbackEpoch == teardownEpoch.get()) {
                 scheduleNextFrameOnThread()
             }
             return
@@ -437,10 +661,17 @@ class VulkanRenderController(
         val handle = nativeHandle
         if (handle == 0L || activeSurface?.isValid != true) {
             stateMachine.onNativeFailure()
+            emitState(
+                VulkanRenderState.Failed(
+                    code = VulkanErrorCode.INVALID_SURFACE,
+                    message = "Surface became invalid during rendering",
+                    preset = stateMachine.preset,
+                ),
+            )
             return
         }
 
-        val audioFrame = audioBridge.consumeForFrame()
+        val audioFrame = audioBridge.consumeForFrame(timestamp)
         try {
             VulkanNative.render(
                 handle = handle,
@@ -460,7 +691,17 @@ class VulkanRenderController(
             return
         }
 
-        scheduleNextFrameOnThread()
+        if (callbackEpoch == teardownEpoch.get()) {
+            scheduleNextFrameOnThread()
+        }
+    }
+
+    private fun syncAudioPauseStateOnThread() {
+        if (stateMachine.isEffectivelyActive) {
+            audioBridge.resume()
+        } else {
+            audioBridge.pause()
+        }
     }
 
     private fun handleNativeErrorOnThread(
@@ -483,8 +724,22 @@ class VulkanRenderController(
     }
 
     private fun emitState(state: VulkanRenderState) {
+        if (currentState == state) return
         currentState = state
-        onStateChanged?.invoke(state)
+        val listener = onStateChanged ?: return
+        val deliver = {
+            try {
+                listener.invoke(state)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Unhandled exception in Vulkan render state listener", t)
+            }
+        }
+        val handler = mainHandler
+        if (handler != null) {
+            handler.post(deliver)
+        } else {
+            deliver()
+        }
     }
 
     companion object {

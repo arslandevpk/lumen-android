@@ -23,13 +23,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
  * Uses a dedicated [SurfaceView] hosted via [AndroidView] and driven by
  * [VulkanRenderController] on a serialized background render thread.
  *
- * Lifecycle guarantees:
- * - Recomposition never recreates the native renderer unless [preset] changes
- *   or Android replaces the underlying surface.
- * - Backgrounding, foregrounding, and screen-off transitions pause and resume
- *   frame scheduling via [LocalLifecycleOwner].
+ * Ownership and lifecycle guarantees:
+ * - [VulkanRenderController] is keyed on `(appContext, audioBridge, lifecycleOwner)`
+ *   so replacing `lifecycleOwner` or `audioBridge` always allocates a fresh
+ *   controller; a permanently released controller is never reused.
+ * - Ordinary recomposition and callback lambda updates never recreate the
+ *   controller or native renderer.
+ * - Activity lifecycle (`ON_RESUME`/`ON_PAUSE`) and window visibility
+ *   (`View.VISIBLE` vs non-visible) are forwarded independently so neither can
+ *   override the other.
  * - Disposal removes observers, detaches the surface holder callback, and
- *   synchronously tears down native resources before returning.
+ *   synchronously requests teardown before returning.
  */
 @Composable
 fun VulkanVisualizerView(
@@ -42,11 +46,12 @@ fun VulkanVisualizerView(
     val appContext = context.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnStateChanged by rememberUpdatedState(onRenderStateChanged)
+    val latestPreset by rememberUpdatedState(preset)
 
-    val controller = remember(appContext, audioBridge) {
+    val controller = remember(appContext, audioBridge, lifecycleOwner) {
         VulkanRenderController(
             context = appContext,
-            initialPreset = preset,
+            initialPreset = latestPreset,
             audioBridge = audioBridge,
             onStateChanged = { state -> latestOnStateChanged?.invoke(state) },
         )
@@ -59,14 +64,12 @@ fun VulkanVisualizerView(
     DisposableEffect(controller, lifecycleOwner) {
         controller.start()
         val lifecycle = lifecycleOwner.lifecycle
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            controller.onPause()
-        }
+        controller.setActivityResumed(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
 
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> controller.onResume()
-                Lifecycle.Event.ON_PAUSE -> controller.onPause()
+                Lifecycle.Event.ON_RESUME -> controller.setActivityResumed(true)
+                Lifecycle.Event.ON_PAUSE -> controller.setActivityResumed(false)
                 else -> Unit
             }
         }
@@ -118,9 +121,7 @@ fun VulkanVisualizerView(
 
 /**
  * Dedicated [SurfaceView] that forwards [SurfaceHolder.Callback] and window
- * visibility events to a [VulkanRenderController].
- *
- * Replaces the previous invalid `GLSurfaceView` / `SurfaceTexture` code.
+ * visibility events independently to a [VulkanRenderController].
  */
 class VulkanVisualizerSurfaceView(
     context: Context,
@@ -135,6 +136,7 @@ class VulkanVisualizerSurfaceView(
         detachController()
         controller = newController
         registerCallbackIfNeeded()
+        newController.setWindowVisible(windowVisibility == View.VISIBLE)
 
         val currentSurface = holder.surface
         if (currentSurface != null && currentSurface.isValid) {
@@ -184,16 +186,12 @@ class VulkanVisualizerSurfaceView(
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        val currentController = controller ?: return
-        if (visibility == View.VISIBLE) {
-            currentController.onResume()
-        } else {
-            currentController.onPause()
-        }
+        controller?.setWindowVisible(visibility == View.VISIBLE)
     }
 
     override fun onDetachedFromWindow() {
         val currentController = controller
+        currentController?.setWindowVisible(false)
         if (surfaceActive) {
             surfaceActive = false
             currentController?.onSurfaceDestroyed()
