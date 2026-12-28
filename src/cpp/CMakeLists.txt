@@ -12,9 +12,6 @@ add_library(lumen_vulkan
     AudioDspProcessor.cpp
 )
 
-# Android NDK provides Vulkan via the built-in "vulkan" target.
-# Do NOT use find_package(Vulkan) — it fails on Android.
-# Do NOT use find_library() for vulkan — the NDK imports it.
 target_link_libraries(lumen_vulkan
     vulkan
     android

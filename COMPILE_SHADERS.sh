@@ -34,16 +34,9 @@ for shader in "${SHADERS[@]}"; do
     if [ -f "$shader_path" ]; then
         echo "Compiling: $input -> $output"
         glslangValidator -V "$shader_path" -o "$output_path"
+        spirv-val "$output_path"
         echo "✓ $input compiled successfully"
     else
-        echo "⚠ $input not found, skipping"
+        echo "Missing $input" >&2; exit 1
     fi
 done
-
-echo ""
-echo "=== Compilation Summary ==="
-echo "To verify the compiled SPIR-V:"
-echo "  glslangValidator -V $OUTPUT_DIR/*.spv"
-echo ""
-echo "To disassemble a shader:"
-echo "  glslangValidator -x $OUTPUT_DIR/nebula_tunnel.frag.spv"
