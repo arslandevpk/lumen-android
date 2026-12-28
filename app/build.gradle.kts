@@ -64,6 +64,7 @@ android {
 }
 
 dependencies {
+    implementation("com.posthog:posthog-android:4.+")
     implementation("sh.measure:measure-android:0.24.1")
     implementation("com.google.oboe:oboe:1.10.0")
     implementation("org.apache.commons:commons-compress:1.28.0")
