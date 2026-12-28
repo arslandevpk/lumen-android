@@ -11,8 +11,8 @@
 - [ ] Handle pause, screen off, visibility, resume and recreation
 - [ ] Serialize native calls and enforce safe teardown
 - [ ] Pace frames, cancel stale callbacks and bound queued work
-- [ ] Implement bounded PCM ownership, consumption and rate handling
-- [ ] Cover invalid inputs, silence, starvation, overflow and resets
+- [?] Implement bounded PCM ownership, consumption and rate handling
+- [?] Cover invalid inputs, silence, starvation, overflow and resets
 - [ ] Map all four presets and test switching and failed initialization
 - [ ] Expose error state and review allocations, leaks and idle CPU use
 - [ ] Run available compilation and static checks
