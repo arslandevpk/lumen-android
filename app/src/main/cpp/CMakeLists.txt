@@ -31,3 +31,5 @@ add_subdirectory(
     ../../../../src/cpp
     ${CMAKE_BINARY_DIR}/lumen_vulkan
 )
+# Keep the filename identical to System.loadLibrary across projectM debug builds.
+set_target_properties(lumen_vulkan PROPERTIES DEBUG_POSTFIX "")
