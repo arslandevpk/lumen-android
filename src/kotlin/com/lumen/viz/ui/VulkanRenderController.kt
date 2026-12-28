@@ -69,6 +69,7 @@ class VulkanRenderController(
     // Hold application-scoped AssetManager to avoid leaking an Activity Context.
     private val appAssets: AssetManager = context.applicationContext.assets
     private val mainHandler: Handler? = Looper.getMainLooper()?.let { Handler(it) }
+    private val health = VulkanHealth()
     private val stateMachine = VulkanLifecycleStateMachine(initialPreset)
     private val released = AtomicBoolean(false)
     private val teardownTimedOut = AtomicBoolean(false)
@@ -605,6 +606,7 @@ class VulkanRenderController(
     }
 
     private fun destroyNativeOnThread() {
+        health.reset()
         val handle = nativeHandle
         if (handle != 0L) {
             nativeHandle = 0L
@@ -684,6 +686,7 @@ class VulkanRenderController(
                 sampleRateHz = audioFrame.sampleRateHz,
                 frameTimeNanos = timestamp,
             )
+            health.frame(stateMachine.preset, handle, timestamp, audioFrame)
         } catch (t: Throwable) {
             handleNativeErrorOnThread(
                 code = VulkanErrorCode.RENDER_THREAD_FAILURE,
@@ -711,6 +714,7 @@ class VulkanRenderController(
         message: String,
         cause: Throwable? = null,
     ) {
+        health.failure(stateMachine.preset, code)
         Log.e(TAG, message, cause)
         cancelFrameCallbackOnThread()
         destroyNativeOnThread()

@@ -19,10 +19,10 @@ void main() {
         pos.y += u_Params.w * (0.3 + depth);
         vec2 cell = floor(pos);
         float seed = fract(sin(dot(cell, vec2(43.1, 17.7))) * 4375.0);
-        int bin = clamp(int(seed * 128.0), 0, 127);
+        int bin = clamp(int(seed * seed * 96.0), 0, 127);
         float energy = clamp(u_Spectrum[bin] * u_Params.y, 0.0, 1.0);
         vec2 center = 0.5 + 0.22 * sin(seed * vec2(31.0, 67.0) + u_Params.w);
-        float radius = 0.09 + 0.1 * energy + 0.05 * clamp(u_Params.x, 0.0, 1.0);
+        float radius = 0.09 + 0.11 * u_Params.z + 0.12 * energy + 0.05 * clamp(u_Params.x, 0.0, 1.0);
         float light = 1.0 - smoothstep(0.0, radius, length(fract(pos) - center));
         vec3 tint = mix(vec3(0.1, 0.9, 1.0), vec3(1.0, 0.75, 0.2), seed * depth);
         color += tint * light * (0.4 + energy + 0.5 * clamp(u_Params.z, 0.0, 1.0));

@@ -166,6 +166,15 @@ fun VisualizerScreen(
     var includeCapturedAudio by rememberSaveable { mutableStateOf(false) }
     val sensNow by rememberUpdatedState(AudioResponse.gain(sensitivityStep.toFloat()))
     val modeNow by rememberUpdatedState(mode)
+    val routeVulkan = mode.usesVulkanRenderer
+    androidx.compose.runtime.DisposableEffect(engine, routeVulkan, vulkanAudioBridge) {
+        if (routeVulkan) engine.setVulkanSink(vulkanAudioBridge)
+        onDispose { if (routeVulkan) engine.setVulkanSink(null) }
+    }
+    androidx.compose.runtime.SideEffect {
+        // Preserve the entire +/-6 dB slider range. Neutral is encoded as 0.5.
+        vulkanAudioBridge.setIntensity(sensNow * 0.5f)
+    }
     val diagnostics by DiagnosticsSession.status.collectAsState()
     LaunchedEffect(diagnostics.state, mode, intro, hdrEnabled) {
         if (DiagnosticsSession.isActive() && !intro && !mode.usesVeloRenderer && !mode.usesVulkanRenderer) {
@@ -232,19 +241,6 @@ fun VisualizerScreen(
                         else -> AudioEngine.StereoAnalysis.NONE
                     },
                 )
-                if (modeNow.usesVulkanRenderer) {
-                    vulkanAudioBridge.setIntensity(sensNow.coerceIn(0f, 1f))
-                    engine.consumeRawPcm()?.let { pcm ->
-                        vulkanAudioBridge.submitPcm(
-                            pcm.pcm,
-                            0,
-                            pcm.pcm.size,
-                            pcm.sampleRateHz,
-                        )
-                    }
-                } else {
-                    vulkanAudioBridge.clear()
-                }
                 DiagnosticsSession.recordAnalysis(
                     frame,
                     modeNow.name,

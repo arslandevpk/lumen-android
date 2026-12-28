@@ -66,14 +66,25 @@ void AudioDSPProcessor::analyze() {
     }
   }
   float rms = std::sqrt(energy / N), dt = float(N / 2) / rate;
-  m_beatPulse = rms > .02f && rms > 1.6f * average
-                    ? 1.f
-                    : m_beatPulse * std::exp(-dt / .12f);
-  average += (rms - average) * (1 - std::exp(-dt / .15f));
-  m_gain = std::clamp(.35f / (average + .001f), .5f, 3.f);
-  m_intensity = std::min(1.f, rms * m_gain);
+  // Compare attacks to recent signal level, with a quiet-room floor and
+  // a refractory period so sustained notes do not retrigger every hop.
+  cooldown = std::max(0.f, cooldown - dt);
+  if (cooldown <= 0 && rms > std::max(.0008f, 1.35f * average) &&
+      rms > previousRms * 1.08f) {
+    m_beatPulse = 1.f;
+    cooldown = .17f;
+  } else {
+    m_beatPulse *= std::exp(-dt / .12f);
+  }
+  previousRms = rms;
+  average += (rms - average) * (1 - std::exp(-dt / .28f));
+  m_gain = std::clamp(.40f / (average + .0005f), .5f, 128.f);
+  const float target = std::clamp((rms - .00035f) * m_gain, 0.f, 1.f);
+  m_intensity += (target - m_intensity) *
+      (1 - std::exp(-dt / (target > m_intensity ? .018f : .085f)));
+  float bins[128]{};
   float levels[48]{}, groups[3]{};
-  std::fill_n(m_spectrum, 128, 0.f);
+
   for (unsigned k = 1; k <= N / 2; k++) {
     float a = std::min(1.f, 4 * std::abs(x[k]) / N);
     float hz = float(k) * rate / N;
@@ -83,12 +94,20 @@ void AudioDSPProcessor::analyze() {
     levels[band] = std::max(levels[band], a);
     auto &g = groups[hz < 250 ? 0 : hz < 4000 ? 1 : 2];
     g = std::max(g, a);
-    auto &s = m_spectrum[(k - 1) / 4];
+    auto &s = bins[(k - 1) / 4];
     s = std::max(s, a);
   }
   auto smooth = [dt](float &v, float a) {
     v += (a - v) * (1 - std::exp(-dt / (a > v ? .015f : .12f)));
   };
+  const float decay = std::exp(-dt / .8f);
+  for (unsigned i = 0; i < 128; ++i) {
+    // Limit per-bin boost relative to broadband energy to avoid lifting hiss.
+    binPeak[i] = std::max(bins[i], binPeak[i] * decay);
+    float reference = std::max({.0006f, average * .38f, binPeak[i]});
+    float level = std::clamp((bins[i] - .00008f) / reference, 0.f, 1.f);
+    smooth(m_spectrum[i], level);
+  }
   for (int i = 0; i < 48; i++)
     smooth(m_bands[i], levels[i]);
   smooth(m_bass, groups[0]);

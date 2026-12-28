@@ -48,6 +48,7 @@ private:
   static constexpr unsigned N = 1024;
   float ring[N]{}, average = 0;
   unsigned pos = 0, pending = 0;
+  float cooldown = 0, previousRms = 0, binPeak[128]{};
   int rate = 0;
   void analyze();
 };

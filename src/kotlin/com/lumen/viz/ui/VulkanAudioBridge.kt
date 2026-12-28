@@ -256,7 +256,11 @@ class VulkanAudioBridge(
                 )
             }
 
-            val realCount = bufferedCount.coerceAtMost(maxFrameSamples)
+            // Pace large AudioRecord bursts instead of draining then inserting false silence.
+            val budget = if (frameTimeNanos > NO_TIMESTAMP) {
+                maxOf(expectedSamples, bufferedCount - sampleRateHz / 10)
+            } else maxFrameSamples
+            val realCount = minOf(bufferedCount, budget, maxFrameSamples)
             val isShort = frameTimeNanos > NO_TIMESTAMP && realCount < expectedSamples
             if (isShort) {
                 consecutiveShortFrames++

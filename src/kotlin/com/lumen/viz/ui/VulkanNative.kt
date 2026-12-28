@@ -153,4 +153,6 @@ internal object VulkanNative {
      * Releases and deletes a native renderer handle. Safe to call with `0L`.
      */
     external fun destroy(handle: Long)
+
+    external fun readMetrics(handle: Long, output: FloatArray)
 }

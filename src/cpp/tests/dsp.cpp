@@ -18,6 +18,16 @@ int main() {
     assert((k == 4 ? d.getBass() : k == 32 ? d.getMid() : d.getTreble()) > .4);
     assert(d.getBeatPulse() > 0);
   }
+  d.reset();
+  for (int i = 0; i < 1024; ++i)
+    p[i] = .005f * std::sin(6.283185307 * i * 4 / 1024);
+  d.process(p, 1024, 48000);
+  assert(d.getBeatPulse() > .5f && d.getSpectrum()[0] > .5f);
+  for (int i = 0; i < 60; ++i) d.process(p, 1024, 48000);
+  assert(d.getBeatPulse() < .001f);
+  std::fill_n(p, 1024, .00005f);
+  for (int i = 0; i < 60; ++i) d.process(p, 1024, 48000);
+  assert(d.getIntensity() < .001f && d.getBeatPulse() < .001f);
   d.process(nullptr, 0, 0);
   assert(!d.getBeatPulse());
 }

@@ -7,6 +7,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VulkanAudioBridgeTest {
+    @Test fun burstIsDeliveredOnceAcrossFrames() {
+        val b = VulkanAudioBridge()
+        val start = 1_000_000_000L
+        b.consumeForFrame(start)
+        val input = FloatArray(1920) { it / 1920f }
+        b.submitPcm(input, 48000)
+        for (i in 0..3) {
+            val frame = b.consumeForFrame(start + (i+1)*10_000_000L)
+            assertArrayEquals(input.copyOfRange(i*480, (i+1)*480), frame.pcm, 0f)
+        }
+        assertEquals(0, b.bufferedSamples)
+    }
+
 
     @Test(expected = IllegalArgumentException::class)
     fun rejectsNonPositiveCapacity() {

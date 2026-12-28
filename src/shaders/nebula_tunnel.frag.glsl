@@ -16,6 +16,7 @@ void main() {
     vec2 uv = v_TexCoord * 2.0 - 1.0;
     uv.x *= fwidth(uv.y) / max(fwidth(uv.x), 1e-6);
 
+    uv *= 1.0 - 0.23 * u_Params.z - 0.13 * u_Params.x;
     vec3 cameraPos = vec3(0.0, 0.0, -2.0);
     vec3 cameraDir = vec3(0.0, 0.0, 1.0);
     vec3 cameraUp = vec3(0.0, 1.0, 0.0);
@@ -47,13 +48,13 @@ void main() {
             if (dist < 20.0) {
                 float noise = 0.5 + 0.5 * sin(dist * 2.0 + totalDist * 5.0 - u_Params.w);
                 vec3 tint = mix(vec3(0.2, 0.4, 1.0), vec3(1.0, 0.15, 0.6), noise);
-                col += tint * noise * (0.16 + 0.2 * clamp(u_Spectrum[i], 0.0, 1.0)) / (1.0 + dist * 0.1);
+                col += tint * noise * (0.16 + 0.25 * clamp(u_Spectrum[i] * u_Params.y, 0.0, 1.0)) / (1.0 + dist * 0.1);
             }
         }
     }
 
     float pulse = smoothstep(0.0, 1.0, u_Params.x);
-    col = max(col, vec3(0.0)) * (1.0 + pulse * 0.3);
+    col = max(col, vec3(0.0)) * (1.0 + pulse * 0.45 + u_Params.z * 0.4);
 
     float vignette = max(1.0 - length(uv) * 0.5, 0.0);
     col *= vignette;

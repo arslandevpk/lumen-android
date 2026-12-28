@@ -23,7 +23,7 @@ void main() {
 
     float aspect = fwidth(sy) / max(fwidth(sx), 1e-6);
     float sunDist = length(vec2(sx * aspect, sy - 0.48));
-    float sunRadius = 0.19;
+    float sunRadius = 0.19 + 0.07 * u_Params.z + 0.035 * u_Params.x;
 
     if (sunDist < sunRadius) {
         float sunIntensity = 1.0 - smoothstep(0.9 * sunRadius, sunRadius, sunDist);
@@ -43,7 +43,7 @@ void main() {
     vec3 horizonCol = vec3(0.0);
 
     float depth = 2.0 / max(0.2 - sy, 0.04);
-    vec2 gridPos = vec2(sx * depth, depth - u_Params.w);
+    vec2 gridPos = vec2(sx * depth, depth - u_Params.w - 0.18 * u_Params.z);
     vec2 width = clamp(fwidth(gridPos), vec2(0.02), vec2(0.45));
     vec2 lines = 1.0 - smoothstep(vec2(0.0), width, abs(fract(gridPos + 0.5) - 0.5));
     horizonCol = vec3(1.0, 0.05, 1.0) * max(lines.x, lines.y) * (1.0 - smoothstep(0.0, 0.2, sy));
@@ -54,7 +54,7 @@ void main() {
     vec3 finalCol = mix(horizonCol, skyCol, smoothstep(0.14, 0.2, sy));
 
     float mountainHeight = 0.0;
-    int spectrumIdx = int(abs(uv.x) * 127.0 + 0.5);
+    int spectrumIdx = int(pow(abs(uv.x), 2.0) * 65.0 + 0.5);
     if (spectrumIdx >= 0 && spectrumIdx < 128) {
         mountainHeight = clamp(u_Spectrum[spectrumIdx] * u_Params.y, 0.0, 1.0) * 0.3;
     }

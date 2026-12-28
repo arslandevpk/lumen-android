@@ -25,6 +25,8 @@ public:
               size_t bandCount, const float *spectrum, size_t spectrumCount,
               float intensity, int32_t sampleRateHz, int64_t frameTimeNanos);
   void release();
+  // Render-thread only. Last successfully submitted frame, no PCM retained.
+  float metrics[5]{};
 
 private:
   unsigned lateFrames_ = 0;

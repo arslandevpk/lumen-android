@@ -783,10 +783,11 @@ void VulkanPresetRenderer::render(const float *monoPcm, size_t pcmCount,
     dsp.process(monoPcm, pcmCount, sampleRateHz);
     if (spectrum && spectrumCount)
       dsp.setExternalSpectrum(spectrum, spectrumCount);
-    smoothedBeat_ = dsp.getBeatPulse();
-    smoothedGain_ = dsp.getGain();
-    smoothedIntensity_ =
-        std::isfinite(intensity) ? std::clamp(intensity, 0.f, 1.f) : 0;
+    const float sensitivity = std::isfinite(intensity)
+        ? 2.f * std::clamp(intensity, 0.f, 1.f) : 0.f;
+    smoothedBeat_ = std::min(1.f, dsp.getBeatPulse() * sensitivity);
+    smoothedGain_ = sensitivity;
+    smoothedIntensity_ = std::min(1.f, dsp.getIntensity() * sensitivity);
     if (lastFrameTimeNanos_ > 0 && frameTimeNanos > lastFrameTimeNanos_)
       elapsedTime_ += (frameTimeNanos - lastFrameTimeNanos_) * 1e-9;
     lastFrameTimeNanos_ = frameTimeNanos;
@@ -828,6 +829,11 @@ void VulkanPresetRenderer::render(const float *monoPcm, size_t pcmCount,
     si.pSignalSemaphores = &finished[i];
     check(vkResetFences(device_, 1, &fence));
     check(vkQueueSubmit(graphicsQueue_, 1, &si, fence));
+    metrics[0] += 1.f;
+    metrics[1] = dsp.getGain();
+    metrics[2] = smoothedBeat_;
+    metrics[3] = smoothedIntensity_;
+    metrics[4] = *std::max_element(dsp.getSpectrum(), dsp.getSpectrum() + 128);
     VkPresentInfoKHR pi{};
     pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     pi.waitSemaphoreCount = pi.swapchainCount = 1;
@@ -876,6 +882,13 @@ extern "C" JNIEXPORT void JNICALL Java_com_lumen_viz_ui_VulkanNative_resize(
     return;
   auto *r = reinterpret_cast<VulkanPresetRenderer *>(handle);
   r->resize(std::max(0, width), std::max(0, height));
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_lumen_viz_ui_VulkanNative_readMetrics(
+    JNIEnv *env, jobject, jlong handle, jfloatArray output) {
+  if (handle && output && env->GetArrayLength(output) >= 5)
+    env->SetFloatArrayRegion(output, 0, 5,
+        reinterpret_cast<VulkanPresetRenderer *>(handle)->metrics);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_lumen_viz_ui_VulkanNative_render(

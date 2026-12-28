@@ -33,7 +33,7 @@ void main() {
         vec3 p = ro + rd * t;
 
         float ripple = sin(p.x * 5.0 + u_Time) * sin(p.y * 5.0 - u_Time);
-        float d = length(p) - 1.5 - ripple * (0.06 + 0.12 * clamp(u_Spectrum[3], 0.0, 1.0));
+        float d = length(p) - 1.5 - 0.38 * u_Params.z - 0.18 * u_Params.x - ripple * (0.06 + 0.21 * clamp(u_Spectrum[3] * u_Params.y, 0.0, 1.0));
 
         if (t > 20.0) break;
 
@@ -61,7 +61,7 @@ void main() {
     col = max(col * (1.0 + u_Params.x * 0.5), vec3(0.0));
 
     float glow = 0.3 / (0.3 + length(uv) * 3.0);
-    col += vec3(0.4, 0.1, 0.6) * glow * max(u_Params.y, 0.0);
+    col += vec3(0.4, 0.1, 0.6) * glow * (1.0 + 1.6 * u_Params.z);
 
     col = pow(col, vec3(0.85));
 
