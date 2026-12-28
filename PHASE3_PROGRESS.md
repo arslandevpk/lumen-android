@@ -20,4 +20,4 @@
 - [x] Update CircleCI explicit orchestration workflow
 - [x] Create CI build handoff and Phase 3 integration handoff
 - [x] Run lightweight static validation only
-- [ ] Commit milestones, push `lumen-presets`, and verify remote SHA
+- [~] Commit milestones, push `lumen-presets`, and verify remote SHA
