@@ -206,6 +206,7 @@ for shader in \
   liquid_ferrofluid.frag.spv \
   synthwave_horizon.frag.spv \
   particle_ocean.vert.spv \
+  hyperspace.frag.spv \
   particle_ocean.frag.spv; do
   grep -Fx "assets/vulkan/$shader" <<<"$entries" >/dev/null
   repo_sha="$(sha256sum "assets/vulkan/$shader" | awk '{print $1}')"

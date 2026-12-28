@@ -748,6 +748,8 @@ private fun modeIcon(m: VizMode): ImageVector = when (m) {
     VizMode.LIQUID_FERROFLUID -> Icons.Filled.Waves
     VizMode.SYNTHWAVE_HORIZON -> Icons.Filled.Sensors
     VizMode.PARTICLE_OCEAN -> Icons.Filled.Waves
+    VizMode.HYPERSPACE -> Icons.Filled.Waves
+    VizMode.HYPER_K -> Icons.Filled.Waves
 }
 
 private fun VizMode.vulkanPreset(): VulkanPreset = when (this) {
@@ -755,6 +757,8 @@ private fun VizMode.vulkanPreset(): VulkanPreset = when (this) {
     VizMode.LIQUID_FERROFLUID -> VulkanPreset.LIQUID_FERROFLUID
     VizMode.SYNTHWAVE_HORIZON -> VulkanPreset.SYNTHWAVE_HORIZON
     VizMode.PARTICLE_OCEAN -> VulkanPreset.PARTICLE_OCEAN
+    VizMode.HYPERSPACE -> VulkanPreset.HYPERSPACE
+    VizMode.HYPER_K -> VulkanPreset.HYPER_K
     else -> VulkanPreset.NEBULA_TUNNEL
 }
 

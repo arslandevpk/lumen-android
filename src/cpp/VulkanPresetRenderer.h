@@ -29,6 +29,24 @@ public:
   float metrics[5]{};
 
 private:
+  bool hyper() const { return presetIndex_ >= 4; }
+  struct History {
+    VkImage image{};
+    VkDeviceMemory memory{};
+    VkImageView view{};
+    VkFramebuffer framebuffer{};
+  } history[2];
+  VkRenderPass historyPass{};
+  VkSampler sampler{};
+  VkDescriptorSet otherSet{};
+  unsigned readIndex = 0;
+  bool fresh = true;
+  float attenuated[3]{};
+  double prevTime = 0;
+  void createHistory();
+  void dropHistory();
+  void drawHyper(VkCommandBuffer command, VkRenderPassBeginInfo display);
+
   unsigned lateFrames_ = 0;
   AudioDSPProcessor dsp;
   VkInstance instance_{};

@@ -37,7 +37,8 @@ enum class VizMode(val label: String) {
     CHROMATIC_DOTS("Chromatic Dots"), STRANGE_ATTRACTOR("Strange Attractor"),
     POCKET_LED("Pocket LED"),
     NEBULA_TUNNEL("Nebula Tunnel"), LIQUID_FERROFLUID("Liquid Ferrofluid"),
-    SYNTHWAVE_HORIZON("Synthwave Horizon"), PARTICLE_OCEAN("Particle Ocean");
+    SYNTHWAVE_HORIZON("Synthwave Horizon"), PARTICLE_OCEAN("Particle Ocean"),
+    HYPERSPACE("Hyperspace"), HYPER_K("Hyper K");
 
     val usesVeloRenderer: Boolean
         get() = when (this) {
@@ -54,7 +55,7 @@ enum class VizMode(val label: String) {
 
     val usesVulkanRenderer: Boolean
         get() = when (this) {
-            NEBULA_TUNNEL, LIQUID_FERROFLUID, SYNTHWAVE_HORIZON, PARTICLE_OCEAN -> true
+            NEBULA_TUNNEL, LIQUID_FERROFLUID, SYNTHWAVE_HORIZON, PARTICLE_OCEAN, HYPERSPACE, HYPER_K -> true
             else -> false
         }
 }

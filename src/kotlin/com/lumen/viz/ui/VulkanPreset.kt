@@ -1,7 +1,7 @@
 package com.lumen.viz.ui
 
 /**
- * Type-safe identifiers for the four standalone Vulkan presets.
+ * Type-safe identifiers for the six standalone Vulkan presets.
  *
  * The [nativeId] strings intentionally contain the exact lowercase substrings
  * recognized by `VulkanPresetRenderer::initialize` in
@@ -10,6 +10,7 @@ package com.lumen.viz.ui
  * - contains `"ferrofluid"` -> index 1 (Liquid Ferrofluid)
  * - contains `"synthwave"` -> index 2 (Synthwave Horizon)
  * - contains `"particle"` -> index 3 (Particle Ocean)
+ * - hyperspace and hyper_k select indices 4 and 5
  */
 enum class VulkanPreset(
     val nativeId: String,
@@ -35,7 +36,9 @@ enum class VulkanPreset(
         nativeId = "vk_particle_ocean",
         displayName = "Particle Ocean",
         nativeIndex = 3,
-    );
+    ),
+    HYPERSPACE("vk_hyperspace", "Hyperspace", 4),
+    HYPER_K("vk_hyper_k", "Hyper K", 5);
 
     companion object {
         val ALL: List<VulkanPreset> = values().toList()
@@ -59,6 +62,8 @@ enum class VulkanPreset(
                 normalized.contains("ferrofluid") -> LIQUID_FERROFLUID
                 normalized.contains("synthwave") -> SYNTHWAVE_HORIZON
                 normalized.contains("particle") -> PARTICLE_OCEAN
+                normalized.contains("hyper_k") || normalized == "hyper k" -> HYPER_K
+                normalized.contains("hyperspace") -> HYPERSPACE
                 normalized.contains("nebula") -> NEBULA_TUNNEL
                 strict -> null
                 else -> NEBULA_TUNNEL

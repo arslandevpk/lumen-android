@@ -26,17 +26,21 @@ static constexpr size_t SPECTRUM_BUFFER_BYTES =
     MAX_SPECTRUM_SIZE * sizeof(float);
 
 // ── Preset shader asset names ───────────────────────────────────
-static const char *PRESET_VERT[4] = {
+static const char *PRESET_VERT[] = {
     "vulkan/fullscreen.vert.spv",
     "vulkan/fullscreen.vert.spv",
     "vulkan/fullscreen.vert.spv",
     "vulkan/particle_ocean.vert.spv",
+    "vulkan/fullscreen.vert.spv",
+    "vulkan/fullscreen.vert.spv",
 };
-static const char *PRESET_FRAG[4] = {
+static const char *PRESET_FRAG[] = {
     "vulkan/nebula_tunnel.frag.spv",
     "vulkan/liquid_ferrofluid.frag.spv",
     "vulkan/synthwave_horizon.frag.spv",
     "vulkan/particle_ocean.frag.spv",
+    "vulkan/hyperspace.frag.spv",
+    "vulkan/hyperspace.frag.spv",
 };
 
 // ── Constructor / Destructor ────────────────────────────────────
@@ -49,6 +53,7 @@ static void check(VkResult r) {
     throw std::runtime_error("Vulkan result " + std::to_string(r));
 }
 void VulkanPresetRenderer::dropSwap() {
+  if (hyper()) dropHistory();
   for (auto f : framebuffers_)
     vkDestroyFramebuffer(device_, f, nullptr);
   for (auto v : imageViews_)
@@ -360,6 +365,11 @@ void VulkanPresetRenderer::createRenderPass() {
   if (vkCreateRenderPass(device_, &rpci, nullptr, &renderPass_) != VK_SUCCESS)
     throw std::runtime_error("vkCreateRenderPass failed");
 
+  if (hyper()) {
+    colorAttachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    check(vkCreateRenderPass(device_, &rpci, nullptr, &historyPass));
+    createHistory();
+  }
   // Also create framebuffers (may be recreated on resize)
   framebuffers_.resize(imageCount_);
   std::vector<VkImage> images(imageCount_);
@@ -403,6 +413,11 @@ void VulkanPresetRenderer::createDescriptorSetLayout() {
   VkDescriptorSetLayoutCreateInfo ci = {};
   ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
   ci.bindingCount = 2;
+  if (hyper()) {
+    bindings[0] = {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
+                   VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    ci.bindingCount = 1;
+  }
   ci.pBindings = bindings;
 
   if (vkCreateDescriptorSetLayout(device_, &ci, nullptr,
@@ -516,7 +531,12 @@ void VulkanPresetRenderer::createGraphicsPipeline() {
   VkPipelineColorBlendAttachmentState blend = {};
   blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                          VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-  blend.blendEnable = VK_FALSE;
+  if (hyper()) {
+    blend.blendEnable = VK_TRUE;
+    blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+  }
 
   VkPipelineColorBlendStateCreateInfo blendState = {};
   blendState.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
@@ -572,12 +592,13 @@ void VulkanPresetRenderer::createDescriptorPool() {
   VkDescriptorPoolSize poolSizes[] = {
       {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
       {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2},
   };
   VkDescriptorPoolCreateInfo ci = {};
   ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-  ci.poolSizeCount = 2;
+  ci.poolSizeCount = hyper() ? 3 : 2;
   ci.pPoolSizes = poolSizes;
-  ci.maxSets = 1;
+  ci.maxSets = hyper() ? 2 : 1;
 
   if (vkCreateDescriptorPool(device_, &ci, nullptr, &descriptorPool_) !=
       VK_SUCCESS)
@@ -591,6 +612,7 @@ void VulkanPresetRenderer::allocateDescriptorSet() {
   aii.descriptorSetCount = 1;
 
   aii.pSetLayouts = &descriptorSetLayout_;
+  if (hyper()) check(vkAllocateDescriptorSets(device_, &aii, &otherSet));
   if (vkAllocateDescriptorSets(device_, &aii, &descriptorSet_) != VK_SUCCESS)
     throw std::runtime_error("vkAllocateDescriptorSets failed");
 }
@@ -625,6 +647,11 @@ void VulkanPresetRenderer::recordCommandBuffer(VkCommandBuffer cmd,
   rpBegin.renderArea.extent.height = height_;
   rpBegin.clearValueCount = 1;
   rpBegin.pClearValues = &clearColor;
+  if (hyper()) {
+    drawHyper(cmd, rpBegin);
+    check(vkEndCommandBuffer(cmd));
+    return;
+  }
   vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
 
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline_);
@@ -715,6 +742,8 @@ bool VulkanPresetRenderer::initialize(ANativeWindow *window,
                  : strstr(presetId, "ferrofluid") ? 1
                  : strstr(presetId, "synthwave")  ? 2
                  : strstr(presetId, "particle")   ? 3
+                 : strstr(presetId, "hyperspace") ? 4
+                 : strstr(presetId, "hyper_k")    ? 5
                                                   : 0;
   width_ = std::max(0, ANativeWindow_getWidth(window));
   height_ = std::max(0, ANativeWindow_getHeight(window));
@@ -734,10 +763,10 @@ bool VulkanPresetRenderer::initialize(ANativeWindow *window,
     allocateDescriptorSet();
     allocate(spectrumGPU, 512, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     allocate(timeGPU, 256, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-    allocate(vertices, 32, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    allocate(vertices, hyper() ? 32 + 480 * 6 * 8 : 32, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
     const float quad[] = {0, 0, 1, 0, 0, 1, 1, 1};
     memcpy(vertices.mapped, quad, sizeof quad);
-    updateDescriptorSet();
+    if (!hyper()) updateDescriptorSet();
     createCommandPool();
     VkCommandBufferAllocateInfo ai{};
     ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;

@@ -18,7 +18,11 @@ class VulkanPresetAndLifecycleTest {
         assertTrue(VulkanPreset.LIQUID_FERROFLUID.nativeId.contains("ferrofluid"))
         assertTrue(VulkanPreset.SYNTHWAVE_HORIZON.nativeId.contains("synthwave"))
         assertTrue(VulkanPreset.PARTICLE_OCEAN.nativeId.contains("particle"))
-        assertEquals(4, VulkanPreset.ALL.size)
+        assertEquals(6, VulkanPreset.ALL.size)
+        VulkanPreset.ALL.forEachIndexed { index, preset ->
+            assertEquals(index, preset.nativeIndex)
+            assertEquals(preset, VulkanPreset.fromId(preset.nativeId, strict = true))
+        }
     }
 
     @Test

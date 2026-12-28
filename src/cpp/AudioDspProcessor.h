@@ -14,6 +14,9 @@ public:
   void process(const float *pcm, size_t pcmCount, int32_t sampleRate);
   void reset();
 
+  // Last 512 mono samples, oldest first. Render thread only.
+  float recent(unsigned i) const { return ring[(pos + 512 + i) % N]; }
+
   // Getters for processed audio parameters
   float getBass() const { return m_bass; }
   float getMid() const { return m_mid; }

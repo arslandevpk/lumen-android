@@ -52,7 +52,7 @@ fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Mod
             VizMode.ELECTRIC_IRIS, VizMode.AUDIO_WEB, VizMode.CHROMATIC_DOTS,
             VizMode.STRANGE_ATTRACTOR, VizMode.POCKET_LED,
             VizMode.NEBULA_TUNNEL, VizMode.LIQUID_FERROFLUID,
-            VizMode.SYNTHWAVE_HORIZON, VizMode.PARTICLE_OCEAN -> Unit
+            VizMode.SYNTHWAVE_HORIZON, VizMode.PARTICLE_OCEAN, VizMode.HYPERSPACE, VizMode.HYPER_K -> Unit
         }
         if (diagnosticsActive) {
             val usesWaveform = mode == VizMode.WAVE || mode == VizMode.RIBBON

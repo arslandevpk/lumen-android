@@ -9,6 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_library(lumen_vulkan
     SHARED
     VulkanPresetRenderer.cpp
+    Hyperspace.cpp
     AudioDspProcessor.cpp
 )
 

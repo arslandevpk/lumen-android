@@ -22,6 +22,7 @@ SHADERS=(
     "liquid_ferrofluid.frag.glsl:liquid_ferrofluid.frag.spv"
     "synthwave_horizon.frag.glsl:synthwave_horizon.frag.spv"
     "particle_ocean.vert.glsl:particle_ocean.vert.spv"
+    "hyperspace.frag.glsl:hyperspace.frag.spv"
     "particle_ocean.frag.glsl:particle_ocean.frag.spv"
 )
 
