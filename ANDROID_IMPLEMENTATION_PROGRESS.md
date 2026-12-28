@@ -6,9 +6,9 @@
 - [x] Establish five recovery documents
 - [x] Reconcile live state and inspect native handoff and Kotlin files
 - [?] Verify JNI contract, load errors, handle ownership and shrinking needs
-- [ ] Repair SurfaceView callbacks and Compose interoperability
-- [ ] Handle surface replacement, zero dimensions, rotation and disposal
-- [ ] Handle pause, screen off, visibility, resume and recreation
+- [?] Repair SurfaceView callbacks and Compose interoperability
+- [?] Handle surface replacement, zero dimensions, rotation and disposal
+- [?] Handle pause, screen off, visibility, resume and recreation
 - [?] Serialize native calls and enforce safe teardown
 - [?] Pace frames, cancel stale callbacks and bound queued work
 - [?] Implement bounded PCM ownership, consumption and rate handling
