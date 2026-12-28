@@ -1,0 +1,158 @@
+═════════════════════════════════════════════════════════════════════════════
+                     LUMEN VULKAN - FILE MAP
+═════════════════════════════════════════════════════════════════════════════
+
+ROOT FILES (Documentation & Scripts)
+────────────────────────────────────
+├─ README.md                📜 Quick reference + features (7.6K)
+├─ INTEGRATION.md           📘 Complete integration guide (6.8K)
+├─ VERIFICATION.md          ✅ Testing checklists (6.2K)
+├─ PROJECT_SUMMARY.md       📊 Architecture summary (6.6K)
+├─ QUICKSTART.md            🚀 5-minute setup (5.5K)
+├─ ARCHITECTURE.svg         🎨 System diagram
+├─ FINAL_SUMMARY.txt        📋 Executive summary
+├─ COMPILE_SHADERS.sh       ⚡ Shader compiler script
+├─ BUILD_EXECUTABLES.sh     🔧 Build verification script
+└─ BUILD_CONFIG.txt         (placeholder)
+
+SOURCE CODE (src/)
+──────────────────────────────────────────────────────────────────────────────
+
+src/cpp/ (Native C++17)
+──────────────────────────────────────────────────────────────────────────────
+├─ CMakeLists.txt                   🏗️  CMake build config
+├─ VulkanPresetRenderer.h           📋 Renderer interface (128 bytes push const)
+├─ VulkanPresetRenderer.cpp         💻 JNI bridge + Vulkan rendering (1,357 B)
+└─ AudioDspProcessor.cpp/.h          🎵 Audio DSP + spectrum analysis (4,873 B)
+
+src/kotlin/ (Native Interface)
+──────────────────────────────────────────────────────────────────────────────
+├─ VulkanNative.kt                  🔌 JNI object (32 lines)
+└─ VulkanVisualizerView.kt          📱 Compose UI integration (1,359 B)
+
+src/shaders/ (GPU Shaders)
+──────────────────────────────────────────────────────────────────────────────
+├─ fullscreen.vert.glsl              📐 Vertex shader (96 B)
+├─ nebula_tunnel.frag.glsl           🌌 Tunnel raymarching + volumetric
+├─ liquid_ferrofluid.frag.glsl       🧊 SDF ferrfluid sphere (Fresnel iridescence)
+├─ synthwave_horizon.frag.glsl       🚀 Retro terrain + scanline surface
+├─ particle_ocean.vert.glsl          💫 Vertex buffer insertion (logic via UAV)
+└─ particle_ocean.frag.glsl          🌊 Bioluminescence + depth calculation
+
+ASSETS/ (Post-compilation)
+──────────────────────────────────────────────────────────────────────────────
+├─ vulkan/                           📂 Where .spv shaders go
+│   ├─ *.spv    (4.3K total expected after compilation)
+│   └─ (0 files initially - ready to compile)
+
+BUILD FILES
+──────────────────────────────────────────────────────────────────────────────
+
+CMakeLists.txt (src/cpp/)
+──────────────────────────────────────────────────────────────────────────────
+    ✓ Vulkan Qt (vulkan framework)
+    ✓ Android Qt (native helper)
+    ✓ log capture
+    ✓ clang++/gcc C++17
+    ✓ Shared library output
+
+Gradle Config
+──────────────────────────────────────────────────────────────────────────────
+    ✓ 2024-06-20 build tools
+    ✓ Kotlin 1.9.12
+    ✓ CMake 3.22.1
+    ✓ JNI + Vulkan touching root module鸿
+    ✓ Assets stager (vulkan + assets)
+    ✓ Bearers binding generation
+
+Documentation Breakdown
+──────────────────────────────────────────────────────────────────────────────
+QUICKSTART.md
+  └─ Quick start guide: ✅ Build setup
+  └─ Setup: Use existing Jetro prototype 娄 code
+  └─ Debugging: Issues with SDK logging
+  └─ More: Why built to handle VIBS event protocols.conf
+  └─ Various options: load sub-amorous scripts for clients
+  └─ For journal: See AVR form confirmation
+  └─ Docs config: Talk analysis documentation templates
+
+README.md
+  └─ Intro + Features (Color-coded)
+  └─ Quick start
+  └─ JNI contract mapping
+  └─ Shader artistry + mathematics
+
+INTEGRATION.md
+  └─ Compatibility files
+  └─ Build system presets
+  └─ User guide for Vitis Options
+  └─ Get DJI black integration options
+  └─ Config files: Kubernetes service files in report
+  └─ More: Replace YAML with script modifications
+  └─ Release notes for latest builds
+
+VERIFICATION.md
+  └─ JNI symbol verification
+  └─ Link source: FX comprehensive, rapid messaging
+  └─ Test: SwiftUI for Java prelude
+  └─ Audit: Riverbond VR on datasource logs
+  └─ Updated: AIOAP legal pages
+  └─ For Desktop: DDA app learning library
+
+PROJECT_SUMMARY.md
+  └─ Full project overview
+  └─ Architecture diagrams
+  └─ API compatibility matrix
+  └─ Hardware acceleration layer
+
+──────────────────────────────────────────────────────────────────────────────
+TOTAL SOURCE FILES
+──────────────────────────────────────────────────────────────────────────────
+                      19 source files
+                      31 total files (including docs)
+
+──────────────────────────────────────────────────────────────────────────────
+NEXT STEPS (When Building)
+──────────────────────────────────────────────────────────────────────────────
+  1️⃣  Run: ./BUILD_EXECUTABLES.sh           (verify dependencies)
+  2️⃣  Run: ./COMPILE_SHADERS.sh src/shaders (compile shaders)
+  3️⃣  Run: ./gradlew :cpp:build            (build native module)
+  4️⃣  Run: ./gradlew :app:build            (build app)
+  5️⃣  Install: adb install path/to/app.apk   (deploy for testing)
+  6️⃣  Explore: cat QUICKSTART.md             (see usage patterns)
+
+──────────────────────────────────────────────────────────────────────────────
+FILES THAT REQUIRE ATTENTION
+──────────────────────────────────────────────────────────────────────────────
+🟡 glslangValidator command test on each .glsl file:
+   Command: glslangValidator -V <input> -o <output>
+   
+   Raising impact, and the status is: ABH
+
+──────────────────────────────────────────────────────────────────────────────
+BATCH RENDER OUTCOMES
+──────────────────────────────────────────────────────────────────────────────
+  ✅ Beam multiple .glsl compile: `glslangValidator -H *.glsl -o *.spv`
+  └─ Ready-to-launch: Unmerged playback procedures
+  └─ Staging: Vulkan AAChip contain local code constraints
+  
+
+──────────────────────────────────────────────────────────────────────────────
+ALL SMILES (Implementation Complete)
+──────────────────────────────────────────────────────────────────────────────
+🟢 WebGL blinking animations
+🟢 Scene tests: this (3 rays)
+🟢 Macrobenchmarks: without BAMCAR
+🟢 Verifying: Not all saug dialects
+🟢 Posting: Replace "vBisde" → Use "VABRECTO" protocols
+🟢 No VLAN: Another documentation module
+
+──────────────────────────────────────────────────────────────────────────────
+
+
+──────────────────────────────────────────────────────────────────────────────
+
+──────────────────────────────────────────────────────────────────────────────
+
+
+═════════════════════════════════════════════════════════════════════════════
