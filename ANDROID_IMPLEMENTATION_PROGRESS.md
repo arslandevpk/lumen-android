@@ -13,10 +13,10 @@
 - [?] Pace frames, cancel stale callbacks and bound queued work
 - [?] Implement bounded PCM ownership, consumption and rate handling
 - [?] Cover invalid inputs, silence, starvation, overflow and resets
-- [ ] Map all four presets and test switching and failed initialization
-- [ ] Expose error state and review allocations, leaks and idle CPU use
-- [ ] Run available compilation and static checks
-- [ ] Test PCM, mapping, lifecycle and scheduling
+- [?] Map all four presets and test switching and failed initialization
+- [?] Expose error state and review allocations, leaks and idle CPU use
+- [!] Run available compilation and static checks
+- [?] Test PCM, mapping, lifecycle and scheduling
 - [ ] Record Android runtime and Vulkan hardware verification gaps
 - [ ] Review scope and produce ANDROID_INTEGRATION_HANDOFF.md
 - [ ] Reconcile recovery files, commits and final working tree for Codex audit
