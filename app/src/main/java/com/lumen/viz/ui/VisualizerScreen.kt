@@ -91,6 +91,10 @@ import com.lumen.viz.model.AudioSource
 import com.lumen.viz.model.Themes
 import com.lumen.viz.model.VizMode
 import com.lumen.viz.model.VizTheme
+import com.lumen.viz.ui.VulkanAudioBridge
+import com.lumen.viz.ui.VulkanPreset
+import com.lumen.viz.ui.VulkanRenderState
+import com.lumen.viz.ui.VulkanVisualizerView
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -133,6 +137,8 @@ fun VisualizerScreen(
     onSaveDiagnostics: () -> Unit,
 ) {
     var mode by rememberSaveable { mutableStateOf(VizMode.BARS) }
+    val vulkanAudioBridge = remember { VulkanAudioBridge() }
+    var vulkanError by remember { mutableStateOf<String?>(null) }
     var themeId by rememberSaveable { mutableStateOf("seafoam") }
     var lowC by rememberSaveable { mutableStateOf(0xFF00E5FF.toInt()) }
     var midC by rememberSaveable { mutableStateOf(0xFFFF2BD6.toInt()) }
@@ -162,7 +168,7 @@ fun VisualizerScreen(
     val modeNow by rememberUpdatedState(mode)
     val diagnostics by DiagnosticsSession.status.collectAsState()
     LaunchedEffect(diagnostics.state, mode, intro, hdrEnabled) {
-        if (DiagnosticsSession.isActive() && !intro && !mode.usesVeloRenderer) {
+        if (DiagnosticsSession.isActive() && !intro && !mode.usesVeloRenderer && !mode.usesVulkanRenderer) {
             val projectM = mode == VizMode.REFLECTIONS
             DiagnosticsSession.reportHdrOutput(mapOf(
                 "preset" to mode.name,
@@ -193,9 +199,9 @@ fun VisualizerScreen(
             fullscreenToolbar = false
         }
     }
-    val lockVeloRefreshRate = mode.usesVeloRenderer
+    val lockVeloRefreshRate = mode.usesVeloRenderer || mode.usesVulkanRenderer
     val displayRate = when {
-        lockVeloRefreshRate -> 120f
+        mode.usesVeloRenderer || mode.usesVulkanRenderer -> 120f
         !intro && mode == VizMode.REFLECTIONS -> 120f
         else -> 90f
     }
@@ -226,6 +232,19 @@ fun VisualizerScreen(
                         else -> AudioEngine.StereoAnalysis.NONE
                     },
                 )
+                if (modeNow.usesVulkanRenderer) {
+                    vulkanAudioBridge.setIntensity(sensNow.coerceIn(0f, 1f))
+                    engine.consumeRawPcm()?.let { pcm ->
+                        vulkanAudioBridge.submitPcm(
+                            pcm.pcm,
+                            0,
+                            pcm.pcm.size,
+                            pcm.sampleRateHz,
+                        )
+                    }
+                } else {
+                    vulkanAudioBridge.clear()
+                }
                 DiagnosticsSession.recordAnalysis(
                     frame,
                     modeNow.name,
@@ -267,6 +286,18 @@ fun VisualizerScreen(
             intro -> LumenIntro(introElapsedMs, Modifier.fillMaxSize())
             mode == VizMode.REFLECTIONS -> MilkdropVisualizer(frame.milkdropAudio, visualizerModifier)
             mode.usesVeloRenderer -> VeloParticleVisualizer(mode, frame, frameTimeMs, visualizerModifier, hdrEnabled, hdrGlow)
+            mode.usesVulkanRenderer -> VulkanVisualizerView(
+                modifier = visualizerModifier,
+                preset = mode.vulkanPreset(),
+                audioBridge = vulkanAudioBridge,
+                onRenderStateChanged = { state ->
+                    vulkanError = when (state) {
+                        is VulkanRenderState.Failed ->
+                            "${state.preset?.displayName ?: mode.label}: ${state.message}"
+                        else -> null
+                    }
+                },
+            )
             else -> VisualizerCanvas(frame, mode, theme, visualizerModifier)
         }
 
@@ -321,6 +352,10 @@ fun VisualizerScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 error?.let {
+                    Text(it, color = DANGER, fontFamily = BODY, fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                }
+                vulkanError?.let {
                     Text(it, color = DANGER, fontFamily = BODY, fontSize = 14.sp,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                 }
@@ -432,6 +467,7 @@ fun VisualizerScreen(
                                 "renderer" to when {
                                     mode == VizMode.REFLECTIONS -> "native-projectm-opengl"
                                     mode.usesVeloRenderer -> "velo-opengl"
+                                    mode.usesVulkanRenderer -> "vulkan-vulkan"
                                     else -> "compose-canvas"
                                 },
                             )
@@ -448,7 +484,9 @@ fun VisualizerScreen(
                             DiagnosticsSession.event("preset_changed", mapOf(
                                 "preset" to m.name,
                                 "renderer" to if (m == VizMode.REFLECTIONS) "native-projectm-opengl"
-                                    else if (m.usesVeloRenderer) "velo-opengl" else "compose-canvas",
+                                    else if (m.usesVeloRenderer) "velo-opengl"
+                                    else if (m.usesVulkanRenderer) "vulkan-vulkan"
+                                    else "compose-canvas",
                             ))
                         }
                     }
@@ -710,6 +748,18 @@ private fun modeIcon(m: VizMode): ImageVector = when (m) {
     VizMode.CHROMATIC_DOTS -> Icons.Filled.GridOn
     VizMode.STRANGE_ATTRACTOR -> Icons.Filled.RadioButtonChecked
     VizMode.POCKET_LED -> Icons.Filled.GridOn
+    VizMode.NEBULA_TUNNEL -> Icons.Filled.GraphicEq
+    VizMode.LIQUID_FERROFLUID -> Icons.Filled.Waves
+    VizMode.SYNTHWAVE_HORIZON -> Icons.Filled.Sensors
+    VizMode.PARTICLE_OCEAN -> Icons.Filled.Waves
+}
+
+private fun VizMode.vulkanPreset(): VulkanPreset = when (this) {
+    VizMode.NEBULA_TUNNEL -> VulkanPreset.NEBULA_TUNNEL
+    VizMode.LIQUID_FERROFLUID -> VulkanPreset.LIQUID_FERROFLUID
+    VizMode.SYNTHWAVE_HORIZON -> VulkanPreset.SYNTHWAVE_HORIZON
+    VizMode.PARTICLE_OCEAN -> VulkanPreset.PARTICLE_OCEAN
+    else -> VulkanPreset.NEBULA_TUNNEL
 }
 
 private fun fmt(ms: Int): String {

@@ -35,7 +35,9 @@ enum class VizMode(val label: String) {
     SLIPSTREAM("Slipstream"), ODYSSEY("Odyssey"),
     ELECTRIC_IRIS("Electric Iris"), AUDIO_WEB("Audio Web"),
     CHROMATIC_DOTS("Chromatic Dots"), STRANGE_ATTRACTOR("Strange Attractor"),
-    POCKET_LED("Pocket LED");
+    POCKET_LED("Pocket LED"),
+    NEBULA_TUNNEL("Nebula Tunnel"), LIQUID_FERROFLUID("Liquid Ferrofluid"),
+    SYNTHWAVE_HORIZON("Synthwave Horizon"), PARTICLE_OCEAN("Particle Ocean");
 
     val usesVeloRenderer: Boolean
         get() = when (this) {
@@ -47,6 +49,12 @@ enum class VizMode(val label: String) {
     val usesVeloBeatPulse: Boolean
         get() = when (this) {
             SLIPSTREAM, ODYSSEY, ELECTRIC_IRIS, AUDIO_WEB, CHROMATIC_DOTS, STRANGE_ATTRACTOR -> true
+            else -> false
+        }
+
+    val usesVulkanRenderer: Boolean
+        get() = when (this) {
+            NEBULA_TUNNEL, LIQUID_FERROFLUID, SYNTHWAVE_HORIZON, PARTICLE_OCEAN -> true
             else -> false
         }
 }

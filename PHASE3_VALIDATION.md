@@ -10,6 +10,9 @@ Only lightweight static checks are permitted. No local Android build, Gradle res
 - Source and asset directory/path checks — exit 0
 - CMake `../../../../src/cpp` resolved to `/root/lumen-presets/src/cpp` — exit 0
 - SHA-256 inventory recorded for all six repository SPIR-V files — exit 0
+- Manifest XML parse — exit 0
+- Kotlin brace balance and exact native preset ID uniqueness — exit 0
+- Legacy Vulkan SurfaceView/SurfaceTexture scan in the integrated UI — no forbidden legacy API found
 
 ## Static checks planned
 

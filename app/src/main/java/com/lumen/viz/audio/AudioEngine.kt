@@ -55,6 +55,11 @@ data class StereoVisualFeatures(
     val right: FloatArray,
 )
 
+data class RawPcmSnapshot(
+    val pcm: FloatArray,
+    val sampleRateHz: Int,
+)
+
 data class Frame(
     val bars: FloatArray,
     val wave: FloatArray,
@@ -102,6 +107,9 @@ class AudioEngine(private val context: Context) {
     private val latestLeft = FloatArray(MAX_FFT)
     private val latestRight = FloatArray(MAX_FFT)
     private var latestSampleCount = 0
+    private var rawPcmCounter = 0L
+    private var rawPcmConsumedCounter = 0L
+    @Volatile private var rawPcmSampleRate = INTERNAL_RATE
     private var latestSampleStartId = 0L
     private var latestSampleEndId = 0L
     private var latestSampleCaptureNs = 0L
@@ -207,10 +215,33 @@ class AudioEngine(private val context: Context) {
             latestLeft.fill(0f)
             latestRight.fill(0f)
             latestSampleCount = 0
+            rawPcmCounter = 0L
+            rawPcmConsumedCounter = 0L
+            rawPcmSampleRate = INTERNAL_RATE
             latestSampleStartId = sampleCounter.get()
             latestSampleEndId = latestSampleStartId
             latestSampleCaptureNs = 0L
         }
+    }
+
+    /** Atomically consumes the newest raw PCM block for the standalone Vulkan DSP. */
+    fun consumeRawPcm(): RawPcmSnapshot? = synchronized(lock) {
+        if (source != AudioSource.MIC && source != AudioSource.INTERNAL) return@synchronized null
+        if (rawPcmConsumedCounter == rawPcmCounter || latestSampleCount == 0) return@synchronized null
+
+        val count = latestSampleCount
+        val mono = FloatArray(count)
+        if (captureChannelCount == 2) {
+            for (i in 0 until count) {
+                mono[i] = ((latestLeft[i] + latestRight[i]) * 0.5f).coerceIn(-1f, 1f)
+            }
+        } else {
+            for (i in 0 until count) {
+                mono[i] = latestLeft[i].coerceIn(-1f, 1f)
+            }
+        }
+        rawPcmConsumedCounter = rawPcmCounter
+        RawPcmSnapshot(mono, rawPcmSampleRate)
     }
 
     /** Applies immediately to mic/internal, and rebuilds the file visualizer if one is playing. */
@@ -378,6 +409,7 @@ class AudioEngine(private val context: Context) {
             val format = OboeMicrophone.info(handle)
             val (rate, channels, deviceId, burst, buffer) = format.toList()
             micSampleRate = rate
+            rawPcmSampleRate = rate
             captureChannelCount = channels
             captureChannelMask = 0 // Oboe reports a channel count, not an AudioRecord input mask.
             captureEncoding = "PCM_FLOAT"
@@ -479,6 +511,7 @@ class AudioEngine(private val context: Context) {
                     latestRight[retained + i] = if (channels == 2) samples[i * channels + 1] else samples[i]
                 }
                 latestSampleCount = retained + frames
+                rawPcmCounter++
                 sampleCounter.addAndGet(frames.toLong()).also { end ->
                     latestSampleStartId = end - latestSampleCount
                     latestSampleEndId = end
@@ -550,6 +583,7 @@ class AudioEngine(private val context: Context) {
         rec.startRecording()
         check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord did not start" }
         captureChannelCount = ch
+        rawPcmSampleRate = rec.format.sampleRate
         captureChannelMask = rec.format.channelMask
         captureEncoding = if (rec.format.encoding == AudioFormat.ENCODING_PCM_16BIT) "PCM_16BIT" else
             "encoding_${rec.format.encoding}"
@@ -632,6 +666,7 @@ class AudioEngine(private val context: Context) {
                             peak = max(peak, max(abs(left), abs(right)))
                         }
                         latestSampleCount = count
+                        rawPcmCounter++
                     }
                     if (collectMetrics && acceptedRead && frames > 0) {
                         val endId = sampleCounter.get()

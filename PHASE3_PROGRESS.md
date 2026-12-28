@@ -12,9 +12,9 @@
 - [x] Integrate Gradle Kotlin source sets and standalone test sources
 - [x] Integrate standalone CMake project and `lumen_vulkan` native target
 - [x] Package and no-compress SPIR-V assets
-- [ ] Register four Vulkan presets in the existing UI
-- [ ] Route raw MIC and internal PCM into `VulkanAudioBridge`
-- [ ] Preserve lifecycle, switching, failure, and existing engine behavior
+- [x] Register four Vulkan presets in the existing UI
+- [x] Route raw MIC and internal PCM into `VulkanAudioBridge`
+- [x] Preserve lifecycle, switching, failure, and existing engine behavior
 - [ ] Preserve Measure and PostHog initialization
 - [ ] Add GitHub Actions tag-only APK workflow
 - [ ] Update CircleCI explicit orchestration workflow
