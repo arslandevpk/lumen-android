@@ -1,0 +1,126 @@
+name: Lumen Presets APK
+
+on:
+  push:
+    tags:
+      - "lumen-ci-build-*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CIRCLE_SHA1: ${{ github.sha }}
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.parallel=false"
+    steps:
+      - name: Validate triggering tag and commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^lumen-ci-build-[0-9]+-[0-9a-f]{7,40}$ ]]; then
+            echo "Invalid lumen-presets build tag: ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
+      - name: Checkout exact triggering commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Verify commit belongs to lumen-presets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin lumen-presets --depth=200
+          git merge-base --is-ancestor "${GITHUB_SHA}" "origin/lumen-presets"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" \
+            "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+          cache-read-only: false
+
+      - name: Run unit tests and assemble ARM64 debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace \
+            -PlumenAbi=arm64-v8a \
+            :app:testDebugUnitTest \
+            :app:assembleDebug
+
+      - name: Verify APK, shaders, libraries, and metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          build_tools="${ANDROID_SDK_ROOT}/build-tools/35.0.0"
+          package_id="$("$build_tools/aapt" dump badging "$apk" | awk -F\"'\" '/^package: name=/{print $2}')"
+          test "$package_id" = "com.lumen.viz"
+          entries="$(unzip -Z1 "$apk")"
+          for lib in liblumen_milkdrop.so liblumen_mic.so liblumen_vulkan.so liboboe.so; do
+            grep -Fx "lib/arm64-v8a/$lib" <<<"$entries"
+          done
+          for shader in \
+            fullscreen.vert.spv \
+            nebula_tunnel.frag.spv \
+            liquid_ferrofluid.frag.spv \
+            synthwave_horizon.frag.spv \
+            particle_ocean.vert.spv \
+            particle_ocean.frag.spv; do
+            grep -Fx "assets/vulkan/$shader" <<<"$entries"
+            repo_sha="$(sha256sum "assets/vulkan/$shader" | awk '{print $1}')"
+            apk_sha="$(unzip -p "$apk" "assets/vulkan/$shader" | sha256sum | awk '{print $1}')"
+            test "$repo_sha" = "$apk_sha"
+          done
+          "$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml >/dev/null
+          mkdir -p lumen-presets-artifacts/test-results
+          cp -R app/build/reports/tests lumen-presets-artifacts/test-results/ 2>/dev/null || true
+          cp -R app/build/test-results lumen-presets-artifacts/test-results/ 2>/dev/null || true
+          cp "$apk" lumen-presets-artifacts/app-debug.apk
+          sha256sum lumen-presets-artifacts/app-debug.apk > lumen-presets-artifacts/app-debug.apk.sha256
+          cat > lumen-presets-artifacts/build-metadata.txt <<EOF
+          repository=arslandevpk/lumen-android
+          branch=lumen-presets
+          git_sha=${GITHUB_SHA}
+          triggering_tag=${GITHUB_REF_NAME}
+          github_run_id=${GITHUB_RUN_ID}
+          github_run_number=${GITHUB_RUN_NUMBER}
+          application_id=com.lumen.viz
+          abi=arm64-v8a
+          ndk=27.2.12479018
+          cmake=3.22.1
+          gradle=8.9
+          EOF
+
+      - name: Upload intermediate APK and verification outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumen-presets-apk-${{ github.sha }}
+          path: lumen-presets-artifacts
+          if-no-files-found: warn
+          retention-days: 14

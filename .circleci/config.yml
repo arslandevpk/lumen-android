@@ -1,6 +1,25 @@
 version: "2.1"
 
+parameters:
+  build_lumen_presets:
+    type: boolean
+    default: false
+  lumen_presets_expected_sha:
+    type: string
+    default: ""
+
 jobs:
+  orchestrate-lumen-presets:
+    docker:
+      - image: cimg/android:2026.11
+    steps:
+      - checkout
+      - run:
+          name: Orchestrate explicit lumen-presets remote build
+          command: bash ci/lumen_presets_build.sh
+      - store_artifacts:
+          path: lumen-presets-artifacts
+
   build-android:
     docker:
       - image: cimg/android:2026.11
@@ -45,6 +64,16 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
 
 workflows:
+  lumen-presets-build:
+    when: << pipeline.parameters.build_lumen_presets >>
+    jobs:
+      - orchestrate-lumen-presets:
+          filters:
+            branches:
+              only: lumen-presets
+            tags:
+              ignore: /.*/
+
   lumen-session-diagnostics:
     jobs:
       - build-android:

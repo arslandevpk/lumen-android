@@ -15,9 +15,9 @@
 - [x] Register four Vulkan presets in the existing UI
 - [x] Route raw MIC and internal PCM into `VulkanAudioBridge`
 - [x] Preserve lifecycle, switching, failure, and existing engine behavior
-- [ ] Preserve Measure and PostHog initialization
-- [ ] Add GitHub Actions tag-only APK workflow
-- [ ] Update CircleCI explicit orchestration workflow
+- [x] Preserve Measure and PostHog initialization
+- [x] Add GitHub Actions tag-only APK workflow
+- [x] Update CircleCI explicit orchestration workflow
 - [ ] Create CI build handoff and Phase 3 integration handoff
 - [ ] Run lightweight static validation only
 - [ ] Commit milestones, push `lumen-presets`, and verify remote SHA

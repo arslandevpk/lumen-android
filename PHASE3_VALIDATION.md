@@ -13,6 +13,9 @@ Only lightweight static checks are permitted. No local Android build, Gradle res
 - Manifest XML parse — exit 0
 - Kotlin brace balance and exact native preset ID uniqueness — exit 0
 - Legacy Vulkan SurfaceView/SurfaceTexture scan in the integrated UI — no forbidden legacy API found
+- CircleCI and GitHub Actions YAML parsing — exit 0
+- `ci/lumen_presets_build.sh` Bash syntax check — exit 0
+- Confirmed no `pull_request` or `workflow_dispatch` triggers in the GitHub workflow — exit 0
 
 ## Static checks planned
 
