@@ -61,3 +61,19 @@ Run available Kotlin compilation, static checks and standalone tests. Cover PCM 
 Produce ANDROID_INTEGRATION_HANDOFF.md listing file responsibilities, Kotlin APIs and Compose example, PCM contract, ownership and sample rates, exact preset IDs, native library and JNI requirements, lifecycle/thread rules, failure behavior, dependencies, shrinker rules, asset and native packaging, tests, limitations, defects, commit hashes and ordered integration steps. Update all five recovery files. Finish clean with an accurate milestone and readiness report.
 
 Codex audits and handles native defects. After audit Copilot owns application wiring, audio capture, registration, Gradle, packaging, CircleCI and APK generation. Work until complete or genuinely blocked.
+
+## Phase 2B — Android Corrective Engineering and Regression Hardening
+
+Starting HEAD: `2e03d97` (branch `lumen-presets`).
+Codex audited Phase 2, compiled the standalone Kotlin components, and executed all 17 JUnit tests.
+Corrective scope (preserving Phase 2 work and native ABI/C++ untouched):
+
+1. **CRITICAL — Surface teardown synchronization (`VulkanRenderController.kt`)**: prevent new frame submissions immediately on teardown, cancel pending callbacks, handle rejected `Handler.post()` and interrupted waits without falsely reporting teardown success, document any native blocking limitations for Codex.
+2. **CRITICAL — Compose `LifecycleOwner` replacement (`VulkanVisualizerView.kt`)**: ensure a permanently released controller is never reused when `lifecycleOwner` or `audioBridge` changes.
+3. **HIGH — Activity and window visibility conflict (`VulkanVisualizerView.kt`, `VulkanRenderController.kt`, `VulkanLifecycleStateMachine.kt`)**: track activity resumed state and window visibility independently so neither overrides the other.
+4. **MEDIUM — Native library loading race (`VulkanNative.kt`)**: publish initialization state atomically after `System.loadLibrary()` completes; isolate testable loader logic.
+5. **MEDIUM — Frame-duration-aware PCM underflow (`VulkanAudioBridge.kt`, `VulkanRenderController.kt`)**: advance underflow silence using monotonic frame timestamps and sample rate with fractional sample remainder tracking.
+6. **MEDIUM — Redundant native resize (`VulkanRenderController.kt`)**: single authoritative resize path tracking applied dimensions per native handle.
+7. **Targeted robustness review**: listener thread safety / exception isolation, stale generation handling, duplicate observer prevention, latest-value coalescing for resize/preset requests, clean invalid-surface recovery.
+8. **Reserved for Codex**: do NOT modify `src/cpp/` or native ABI (native error propagation in `VulkanPresetRenderer::render()` remains Codex's task).
+9. **Regression testing**: preserve all 17 existing JUnit tests and expand coverage across lifecycle/visibility, scheduling, audio timing, native loading concurrency, and resource ownership. Validate with temporary Kotlin 2.0.21 + JUnit 4.13.2 if reachable.
