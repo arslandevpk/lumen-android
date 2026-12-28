@@ -1,15 +1,24 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <application
+        android:name=".LumenApplication"
         android:label="Lumen"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Theme.Lumen">
+        <meta-data
+            android:name="sh.measure.android.API_KEY"
+            android:value="msrsh_8c3b26f74496a340ec435b44044ebc59e7bc8995fc665cd4d09ad9d527a4556c_f5d399f7" />
+        <meta-data
+            android:name="sh.measure.android.API_URL"
+            android:value="https://ingest.measure.sh" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

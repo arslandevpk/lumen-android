@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("sh.measure.android.gradle") version "0.15.0"
 }
 
 android {
@@ -63,6 +64,7 @@ android {
 }
 
 dependencies {
+    implementation("sh.measure:measure-android:0.24.1")
     implementation("com.google.oboe:oboe:1.10.0")
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("org.tukaani:xz:1.10")
