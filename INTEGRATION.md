@@ -5,7 +5,7 @@ This document provides instructions for integrating the `lumen_vulkan` native mo
 ## Project Structure
 
 ```
-lumen_modal/
+lumen-presets/
 ├── src/
 │   ├── cpp/
 │   │   ├── CMakeLists.txt
@@ -139,7 +139,7 @@ chmod +x compile_shaders.sh
 ### Run compilation
 
 ```bash
-cd /root/lumen_modal/src/shaders
+cd /root/lumen-presets/src/shaders
 ./compile_shaders.sh .
 ```
 

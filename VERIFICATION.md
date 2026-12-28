@@ -47,7 +47,7 @@
 ### Documentation
 
 - [x] INTEGRATION.md - complete setup guide
-- [x] README.md - feature overview and Quick Start
+- [x] VULKAN_README.md - feature overview and Quick Start
 - [x] COMPILE_SHADERS.sh - shader compilation script
 - [x] VERIFICATION.md - this checklist
 
@@ -86,7 +86,7 @@ glslangValidator -X {assets}/vulkan/*.spv
 If auto-compilation fails, compile manually:
 
 ```bash
-cd /root/lumen_modal
+cd /root/lumen-presets
 
 # Individual shader compilation
 glslangValidator -V src/shaders/nebula_tunnel.frag.glsl \

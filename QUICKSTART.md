@@ -26,20 +26,20 @@ Minimum requirements:
 
 ```bash
 # Copy the whole `src` folder to your app
-cp -r /root/lumen_modal/src /path/to/your/app/src/
+cp -r /root/lumen-presets/src /path/to/your/app/src/
 
 # Move build configs where needed
-cp /root/lumen_modal/src/cpp/CMakeLists.txt /path/to/your/app/src/main/cpp/
+cp /root/lumen-presets/src/cpp/CMakeLists.txt /path/to/your/app/src/main/cpp/
 ```
 
 #### Option B: Copy Individual Components
 
 ```bash
 # Copy the core modules
-cp /root/lumen_modal/src/cpp/VulkanPresetRenderer.{h,cpp} your/path/
-cp /root/lumen_modal/src/cpp/AudioDspProcessor.{h,cpp} your/path/
-cp /root/lumen_modal/src/kotlin/com/lumen/viz/ui/VulkanNative.kt your/path/
-cp /root/lumen_modal/src/kotlin/com/lumen/viz/ui/VulkanVisualizerView.kt your/path/
+cp /root/lumen-presets/src/cpp/VulkanPresetRenderer.{h,cpp} your/path/
+cp /root/lumen-presets/src/cpp/AudioDspProcessor.{h,cpp} your/path/
+cp /root/lumen-presets/src/kotlin/com/lumen/viz/ui/VulkanNative.kt your/path/
+cp /root/lumen-presets/src/kotlin/com/lumen/viz/ui/VulkanVisualizerView.kt your/path/
 ```
 
 ### Step 2: Configure Your Build

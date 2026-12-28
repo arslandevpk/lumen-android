@@ -21,7 +21,7 @@
 
 ✅ DOCUMENTATION
 ----------------
-  • README.md                  • Feature overview + Quick Start (7.6KB)
+  • VULKAN_README.md                  • Feature overview + Quick Start (7.6KB)
   • INTEGRATION.md             • Complete integration guide (6.8KB)
   • VERIFICATION.md            • Checklist + Testing (6.2KB)
   • PROJECT_SUMMARY.md         • Full architecture + stats (6.6KB)
@@ -105,7 +105,7 @@
 📖 DOCUMENTATION INDEX
 ---------------------
   QUICKSTART.md     → 5-minute set-up
-  README.md         → Features + API overview
+  VULKAN_README.md         → Features + API overview
   INTEGRATION.md    → Detailed integration steps
   VERIFICATION.md   → Testing + verification guide
   PROJECT_SUMMARY.md → Full architecture + stats
@@ -133,5 +133,5 @@
 
 Date: 2024-12-28
 Version: 1.0.0
-Repository: /root/lumen_modal (exportable)
+Repository: /root/lumen-presets (exportable)
 

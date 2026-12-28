@@ -4,7 +4,7 @@
 
 ROOT FILES (Documentation & Scripts)
 ────────────────────────────────────
-├─ README.md                📜 Quick reference + features (7.6K)
+├─ VULKAN_README.md                📜 Quick reference + features (7.6K)
 ├─ INTEGRATION.md           📘 Complete integration guide (6.8K)
 ├─ VERIFICATION.md          ✅ Testing checklists (6.2K)
 ├─ PROJECT_SUMMARY.md       📊 Architecture summary (6.6K)
@@ -76,7 +76,7 @@ QUICKSTART.md
   └─ For journal: See AVR form confirmation
   └─ Docs config: Talk analysis documentation templates
 
-README.md
+VULKAN_README.md
   └─ Intro + Features (Color-coded)
   └─ Quick start
   └─ JNI contract mapping

@@ -5,7 +5,7 @@ A complete, self-contained Android NDK C++17 Vulkan audio visualizer module with
 ## 📁 Project Structure
 
 ```
-lumen_modal/
+lumen-presets/
 ├── src/
 │   ├── cpp/
 │   │   ├── CMakeLists.txt           # CMake build configuration
@@ -26,7 +26,7 @@ lumen_modal/
 ├── assets/                          # Compiled SPIR-V shaders go here
 ├── COMPILE_SHADERS.sh              # Shader compilation script
 ├── INTEGRATION.md                   # Complete integration guide
-└── README.md                        # This file
+└── VULKAN_README.md                        # This file
 ```
 
 ## ✨ Features

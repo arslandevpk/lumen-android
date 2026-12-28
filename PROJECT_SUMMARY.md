@@ -9,8 +9,8 @@ A complete, self-contained Android NDK C++17 Vulkan audio visualizer module with
 **Total Files Created:** 19 files
 
 ```
-/root/lumen_modal/
-├── 📄 README.md                     7.6K - Feature overview and Quick Start
+/root/lumen-presets/
+├── 📄 VULKAN_README.md                     7.6K - Feature overview and Quick Start
 ├── 📄 INTEGRATION.md                6.8K - Complete integration guide
 ├── 📄 VERIFICATION.md               6.2K - Verification checklist
 ├── 📄 PROJECT_SUMMARY.md            6.6K - This file
@@ -202,7 +202,7 @@ chmod +x COMPILE_SHADERS.sh
 
 ## 📚 Documentation
 
-- **README.md**: Feature overview, language API, quick start
+- **VULKAN_README.md**: Feature overview, language API, quick start
 - **INTEGRATION.md**: Advanced "how-to" guide, troubleshooting, advanced topics
 - **VERIFICATION.md**: Configuration checklist, build steps, verification commands
 - **PROJECT_SUMMARY.md**: This file - complete project overview
