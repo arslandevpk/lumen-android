@@ -17,6 +17,6 @@
 - [?] Expose error state and review allocations, leaks and idle CPU use
 - [!] Run available compilation and static checks
 - [?] Test PCM, mapping, lifecycle and scheduling
-- [ ] Record Android runtime and Vulkan hardware verification gaps
-- [ ] Review scope and produce ANDROID_INTEGRATION_HANDOFF.md
-- [ ] Reconcile recovery files, commits and final working tree for Codex audit
+- [!] Record Android runtime and Vulkan hardware verification gaps
+- [x] Review scope and produce ANDROID_INTEGRATION_HANDOFF.md
+- [x] Reconcile recovery files, commits and final working tree for Codex audit
