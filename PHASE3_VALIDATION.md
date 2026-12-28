@@ -6,7 +6,10 @@ Only lightweight static checks are permitted. No local Android build, Gradle res
 
 ## Actual validation
 
-No implementation validation commands have run yet.
+- `git diff --check` — exit 0
+- Source and asset directory/path checks — exit 0
+- CMake `../../../../src/cpp` resolved to `/root/lumen-presets/src/cpp` — exit 0
+- SHA-256 inventory recorded for all six repository SPIR-V files — exit 0
 
 ## Static checks planned
 

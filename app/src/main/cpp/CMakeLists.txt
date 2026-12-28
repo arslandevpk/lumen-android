@@ -25,3 +25,9 @@ add_library(lumen_mic SHARED MicrophoneBridge.cpp)
 set_target_properties(lumen_mic PROPERTIES DEBUG_POSTFIX "")
 target_compile_features(lumen_mic PRIVATE cxx_std_17)
 target_link_libraries(lumen_mic PRIVATE oboe::oboe)
+
+# Integrate the standalone Vulkan renderer, DSP, and JNI implementation.
+add_subdirectory(
+    ../../../../src/cpp
+    ${CMAKE_BINARY_DIR}/lumen_vulkan
+)

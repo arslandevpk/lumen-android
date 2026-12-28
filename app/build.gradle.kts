@@ -10,6 +10,20 @@ android {
     compileSdk = 35
     ndkVersion = "27.2.12479018"
 
+    androidResources {
+        noCompress += "spv"
+    }
+
+    sourceSets {
+        getByName("main") {
+            kotlin.srcDir("../src/kotlin")
+            assets.srcDir("../assets")
+        }
+        getByName("test") {
+            kotlin.srcDir("../src/test/kotlin")
+        }
+    }
+
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
@@ -31,7 +45,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_shared"
-                targets += listOf("lumen_milkdrop", "lumen_mic")
+                targets += listOf("lumen_milkdrop", "lumen_mic", "lumen_vulkan")
             }
         }
     }
@@ -56,6 +70,16 @@ android {
         buildConfig = true
     }
 
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -77,6 +101,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     androidTestImplementation(composeBom)

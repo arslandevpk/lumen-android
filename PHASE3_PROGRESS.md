@@ -9,9 +9,9 @@
 - [x] Verify starting branch, HEAD, status, remotes, and history
 - [x] Read existing Phase 2 handoff and recovery documents
 - [x] Create initial Phase 3 recovery documents
-- [ ] Integrate Gradle Kotlin source sets and standalone test sources
-- [ ] Integrate standalone CMake project and `lumen_vulkan` native target
-- [ ] Package and no-compress SPIR-V assets
+- [x] Integrate Gradle Kotlin source sets and standalone test sources
+- [x] Integrate standalone CMake project and `lumen_vulkan` native target
+- [x] Package and no-compress SPIR-V assets
 - [ ] Register four Vulkan presets in the existing UI
 - [ ] Route raw MIC and internal PCM into `VulkanAudioBridge`
 - [ ] Preserve lifecycle, switching, failure, and existing engine behavior
