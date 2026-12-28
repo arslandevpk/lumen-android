@@ -26,8 +26,8 @@
 - [x] Checkpoint 2B.0: Record Phase 2B assignment and recovery state
 - [?] Checkpoint 2B.1: Fix surface teardown synchronization and ownership
 - [?] Checkpoint 2B.2: Fix Compose LifecycleOwner replacement and independent visibility tracking
-- [ ] Checkpoint 2B.3: Fix native library loading race condition
-- [ ] Checkpoint 2B.4: Implement frame-duration-aware PCM underflow timing
-- [ ] Checkpoint 2B.5: Eliminate redundant native resize and harden edge cases
+- [?] Checkpoint 2B.3: Fix native library loading race condition
+- [?] Checkpoint 2B.4: Implement frame-duration-aware PCM underflow timing
+- [?] Checkpoint 2B.5: Eliminate redundant native resize and harden edge cases
 - [ ] Checkpoint 2B.6: Expand JUnit regression tests and run Kotlin/JUnit validation
 - [ ] Checkpoint 2B.7: Reconcile recovery docs, handoff and clean Git tree

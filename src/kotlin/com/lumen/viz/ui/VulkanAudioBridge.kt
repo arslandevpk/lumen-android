@@ -37,24 +37,33 @@ class VulkanAudioFrame internal constructor(
     val isSilenceFallback: Boolean,
     val isReset: Boolean,
     val droppedSamplesSinceLastFrame: Long,
+    val realSampleCount: Int = if (isSilenceFallback || isReset) 0 else pcm.size,
+    val silenceSampleCount: Int = if (isSilenceFallback) pcm.size else 0,
 )
 
 /**
  * Thread-safe, bounded ring-buffer bridge from an arbitrary audio producer
  * thread to the single Vulkan rendering thread.
  *
- * Design decisions:
+ * Timing and buffering policy:
  * - Does NOT perform FFT, windowing, band extraction, or beat detection. All
  *   analysis remains in native `AudioDSPProcessor` (1024-point Hann FFT, hop 512,
  *   128 spectrum bins, 48 bands).
  * - Overflow policy: **drop-oldest** to preserve minimum visual latency for
  *   live audio. Dropped sample counts are tracked for diagnostics.
- * - Underflow policy: emits a bounded zero-filled silence slice so the native
- *   DSP decays smoothly rather than resetting on empty input.
+ * - Underflow policy: when [consumeForFrame] receives a monotonic
+ *   `frameTimeNanos`, required silence duration is computed from the elapsed
+ *   frame delta and active sample rate (preserving fractional sample remainders
+ *   across frames, clamping gaps above [maxFrameDeltaNanos]). Complete underflow
+ *   emits a reusable zero-filled slice (at least 1 sample to prevent accidental
+ *   native DSP reset). Brief 1-frame producer jitter with real samples present
+ *   does not emit spurious silence; sustained partial underflow (>=
+ *   [PARTIAL_UNDERFLOW_GRACE_FRAMES] consecutive short frames) pads the deficit
+ *   with zeros.
  * - Reset policy: [requestReset] schedules a single empty-PCM frame so the
  *   native DSP intentionally resets its analysis state.
- * - Sample-rate changes: clears queued samples from the previous rate so mixed
- *   sample rates are never fed together into the native DSP.
+ * - Sample-rate changes: clears queued samples and resets fractional timing
+ *   state so mixed sample rates are never fed together into the native DSP.
  * - Zero external Android dependencies so this class can be unit-tested on JVM.
  */
 class VulkanAudioBridge(
@@ -62,6 +71,8 @@ class VulkanAudioBridge(
     val maxFrameSamples: Int = DEFAULT_MAX_FRAME_SAMPLES,
     val silenceFrameSamples: Int = DEFAULT_SILENCE_FRAME_SAMPLES,
     initialSampleRateHz: Int = DEFAULT_SAMPLE_RATE_HZ,
+    val maxSilenceFrameSamples: Int = DEFAULT_MAX_SILENCE_FRAME_SAMPLES,
+    val maxFrameDeltaNanos: Long = DEFAULT_MAX_FRAME_DELTA_NANOS,
 ) : VulkanAudioSink {
 
     private val lock = Any()
@@ -82,8 +93,11 @@ class VulkanAudioBridge(
     private var totalDroppedSamples: Long = 0L
     private var silenceUnderflowFrames: Long = 0L
 
-    // Render-thread-only reusable arrays to avoid steady-state GC churn.
-    private val silenceScratch = FloatArray(
+    // Render-thread-only timing state and reusable arrays (zero steady-state GC).
+    private var lastFrameTimeNanos: Long = NO_TIMESTAMP
+    private var fractionalSampleRemainder: Double = 0.0
+    private var consecutiveShortFrames: Int = 0
+    private var silenceScratch = FloatArray(
         silenceFrameSamples.also {
             require(it > 0) { "silenceFrameSamples must be > 0, got $it" }
         },
@@ -92,6 +106,8 @@ class VulkanAudioBridge(
 
     init {
         require(maxFrameSamples > 0) { "maxFrameSamples must be > 0, got $maxFrameSamples" }
+        require(maxSilenceFrameSamples > 0) { "maxSilenceFrameSamples must be > 0, got $maxSilenceFrameSamples" }
+        require(maxFrameDeltaNanos > 0L) { "maxFrameDeltaNanos must be > 0, got $maxFrameDeltaNanos" }
     }
 
     val bufferedSamples: Int
@@ -123,14 +139,11 @@ class VulkanAudioBridge(
             if (paused) return
 
             if (this.sampleRateHz != validRate) {
-                // Drop stale samples from the previous sample rate so the native
-                // DSP never analyzes a concatenated mixed-rate buffer.
                 clearBufferLocked()
+                resetTimingLocked()
                 this.sampleRateHz = validRate
             }
 
-            // If incoming chunk exceeds total capacity, keep only the newest
-            // capacitySamples entries (drop-oldest policy).
             var srcStart = offset
             var copyLen = clampedLength
             if (copyLen > capacitySamples) {
@@ -167,6 +180,7 @@ class VulkanAudioBridge(
     override fun requestReset() {
         synchronized(lock) {
             clearBufferLocked()
+            resetTimingLocked()
             resetPending = true
         }
     }
@@ -174,6 +188,7 @@ class VulkanAudioBridge(
     override fun clear() {
         synchronized(lock) {
             clearBufferLocked()
+            resetTimingLocked()
         }
     }
 
@@ -181,12 +196,14 @@ class VulkanAudioBridge(
         synchronized(lock) {
             paused = true
             clearBufferLocked()
+            resetTimingLocked()
         }
     }
 
     fun resume() {
         synchronized(lock) {
             paused = false
+            resetTimingLocked()
         }
     }
 
@@ -194,15 +211,11 @@ class VulkanAudioBridge(
      * Drains up to [maxFrameSamples] fresh mono PCM samples for the current
      * render frame. Must be called only from the single rendering thread.
      *
-     * Behavior:
-     * - If [requestReset] was called, returns an empty PCM array once with
-     *   `isReset = true` so the native DSP resets cleanly.
-     * - If fresh samples are available, returns them exactly once.
-     * - If the buffer is temporarily empty, returns a reusable zero-filled
-     *   silence array with `isSilenceFallback = true` so native DSP decays
-     *   smoothly instead of resetting on temporary audio starvation.
+     * When [frameTimeNanos] is positive and monotonic, underflow silence length
+     * matches the elapsed frame duration at [currentSampleRateHz], preserving
+     * fractional sample remainders across frames.
      */
-    fun consumeForFrame(): VulkanAudioFrame {
+    fun consumeForFrame(frameTimeNanos: Long = NO_TIMESTAMP): VulkanAudioFrame {
         synchronized(lock) {
             val rate = sampleRateHz
             val currentInt = intensity
@@ -211,6 +224,7 @@ class VulkanAudioBridge(
 
             if (resetPending) {
                 resetPending = false
+                resetTimingLocked()
                 return VulkanAudioFrame(
                     pcm = EMPTY_PCM,
                     sampleRateHz = rate,
@@ -218,33 +232,62 @@ class VulkanAudioBridge(
                     isSilenceFallback = false,
                     isReset = true,
                     droppedSamplesSinceLastFrame = dropped,
+                    realSampleCount = 0,
+                    silenceSampleCount = 0,
                 )
             }
 
+            val expectedSamples = computeExpectedSamplesLocked(frameTimeNanos, rate)
+
             if (paused || bufferedCount == 0) {
+                consecutiveShortFrames = 0
                 silenceUnderflowFrames++
+                val silenceCount = expectedSamples.coerceIn(MIN_SILENCE_SAMPLES, maxSilenceFrameSamples)
+                val out = getZeroedSilenceBuffer(silenceCount)
                 return VulkanAudioFrame(
-                    pcm = silenceScratch,
+                    pcm = out,
                     sampleRateHz = rate,
                     intensity = currentInt,
                     isSilenceFallback = true,
                     isReset = false,
                     droppedSamplesSinceLastFrame = dropped,
+                    realSampleCount = 0,
+                    silenceSampleCount = silenceCount,
                 )
             }
 
-            val count = bufferedCount.coerceAtMost(maxFrameSamples)
-            val out = if (cachedOutArray.size == count) {
-                cachedOutArray
+            val realCount = bufferedCount.coerceAtMost(maxFrameSamples)
+            val isShort = frameTimeNanos > NO_TIMESTAMP && realCount < expectedSamples
+            if (isShort) {
+                consecutiveShortFrames++
             } else {
-                FloatArray(count).also { cachedOutArray = it }
+                consecutiveShortFrames = 0
             }
 
-            for (i in 0 until count) {
+            val padCount = if (
+                isShort && consecutiveShortFrames >= PARTIAL_UNDERFLOW_GRACE_FRAMES
+            ) {
+                (expectedSamples - realCount).coerceAtMost(maxSilenceFrameSamples - realCount).coerceAtLeast(0)
+            } else {
+                0
+            }
+
+            val totalCount = realCount + padCount
+            val out = getOutputBuffer(totalCount)
+
+            for (i in 0 until realCount) {
                 out[i] = ring[readIndex]
                 readIndex = (readIndex + 1) % capacitySamples
             }
-            bufferedCount -= count
+            bufferedCount -= realCount
+
+            for (i in realCount until totalCount) {
+                out[i] = 0f
+            }
+
+            if (padCount > 0) {
+                silenceUnderflowFrames++
+            }
 
             return VulkanAudioFrame(
                 pcm = out,
@@ -253,8 +296,47 @@ class VulkanAudioBridge(
                 isSilenceFallback = false,
                 isReset = false,
                 droppedSamplesSinceLastFrame = dropped,
+                realSampleCount = realCount,
+                silenceSampleCount = padCount,
             )
         }
+    }
+
+    private fun computeExpectedSamplesLocked(frameTimeNanos: Long, rateHz: Int): Int {
+        if (frameTimeNanos <= NO_TIMESTAMP) {
+            return silenceFrameSamples
+        }
+        val prev = lastFrameTimeNanos
+        if (prev <= NO_TIMESTAMP) {
+            lastFrameTimeNanos = frameTimeNanos
+            fractionalSampleRemainder = 0.0
+            return silenceFrameSamples
+        }
+        if (frameTimeNanos <= prev) {
+            // Duplicate or backwards timestamp: avoid advancing DSP time.
+            return MIN_SILENCE_SAMPLES
+        }
+        val deltaNanos = (frameTimeNanos - prev).coerceAtMost(maxFrameDeltaNanos)
+        lastFrameTimeNanos = frameTimeNanos
+        val exact = (deltaNanos.toDouble() * rateHz.toDouble()) / NANOS_PER_SECOND + fractionalSampleRemainder
+        val whole = exact.toInt().coerceIn(MIN_SILENCE_SAMPLES, maxSilenceFrameSamples)
+        fractionalSampleRemainder = (exact - whole).coerceIn(-1.0, 1.0)
+        return whole
+    }
+
+    private fun getZeroedSilenceBuffer(count: Int): FloatArray {
+        if (silenceScratch.size == count) {
+            return silenceScratch
+        }
+        // Only called on render thread; zero-filled on allocation.
+        return FloatArray(count).also { silenceScratch = it }
+    }
+
+    private fun getOutputBuffer(count: Int): FloatArray {
+        if (cachedOutArray.size == count) {
+            return cachedOutArray
+        }
+        return FloatArray(count).also { cachedOutArray = it }
     }
 
     private fun clearBufferLocked() {
@@ -263,13 +345,25 @@ class VulkanAudioBridge(
         bufferedCount = 0
     }
 
+    private fun resetTimingLocked() {
+        lastFrameTimeNanos = NO_TIMESTAMP
+        fractionalSampleRemainder = 0.0
+        consecutiveShortFrames = 0
+    }
+
     companion object {
+        const val NO_TIMESTAMP = 0L
+        const val NANOS_PER_SECOND = 1_000_000_000.0
         const val MIN_SAMPLE_RATE_HZ = 8_000
         const val MAX_SAMPLE_RATE_HZ = 384_000
         const val DEFAULT_SAMPLE_RATE_HZ = 48_000
         const val DEFAULT_CAPACITY_SAMPLES = 16_384 // ~341 ms at 48 kHz
         const val DEFAULT_MAX_FRAME_SAMPLES = 2_048 // ~42.6 ms at 48 kHz
-        const val DEFAULT_SILENCE_FRAME_SAMPLES = 512 // 1 native FFT hop (~10.7 ms at 48 kHz)
+        const val DEFAULT_SILENCE_FRAME_SAMPLES = 512 // fallback when no timestamp supplied
+        const val DEFAULT_MAX_SILENCE_FRAME_SAMPLES = 4_800 // 100 ms at 48 kHz
+        const val DEFAULT_MAX_FRAME_DELTA_NANOS = 100_000_000L // 100 ms clamp
+        const val PARTIAL_UNDERFLOW_GRACE_FRAMES = 2
+        const val MIN_SILENCE_SAMPLES = 1
         const val DEFAULT_INTENSITY = 1.0f
 
         val EMPTY_PCM = FloatArray(0)

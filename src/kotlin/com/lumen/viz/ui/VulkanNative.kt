@@ -4,6 +4,65 @@ import android.content.res.AssetManager
 import android.view.Surface
 
 /**
+ * Thread-safe, atomic once-only native library loader isolated from Android
+ * `System.loadLibrary` so concurrency behavior can be unit-tested on JVM.
+ *
+ * State transitions are published via a single immutable `@Volatile` reference:
+ * `Unloaded` -> `Loaded` or `Failed(error)`. No caller can ever observe an
+ * intermediate "attempted but not yet finished" state.
+ */
+internal class VulkanLibraryLoader(
+    private val libraryName: String,
+    private val loadLibrary: (String) -> Unit,
+) {
+    sealed class LoadState {
+        object Unloaded : LoadState()
+        object Loaded : LoadState()
+        data class Failed(val error: Throwable) : LoadState()
+    }
+
+    @Volatile
+    var state: LoadState = LoadState.Unloaded
+        private set
+
+    private val lock = Any()
+
+    val isLoaded: Boolean
+        get() = state === LoadState.Loaded
+
+    val loadError: Throwable?
+        get() = (state as? LoadState.Failed)?.error
+
+    /**
+     * Loads the library once and returns `true` iff loading succeeded.
+     * Fast path is lock-free once [state] leaves [LoadState.Unloaded].
+     */
+    fun ensureLoaded(): Boolean {
+        val current = state
+        if (current !== LoadState.Unloaded) {
+            return current === LoadState.Loaded
+        }
+        synchronized(lock) {
+            val rechecked = state
+            if (rechecked !== LoadState.Unloaded) {
+                return rechecked === LoadState.Loaded
+            }
+            val nextState = try {
+                loadLibrary(libraryName)
+                LoadState.Loaded
+            } catch (e: UnsatisfiedLinkError) {
+                LoadState.Failed(e)
+            } catch (e: SecurityException) {
+                LoadState.Failed(e)
+            }
+            // Publish completed outcome atomically in a single volatile write.
+            state = nextState
+            return nextState === LoadState.Loaded
+        }
+    }
+}
+
+/**
  * JNI bridge to the native `lumen_vulkan` library.
  *
  * Package, object name, library name, and the four external method signatures
@@ -31,43 +90,21 @@ import android.view.Surface
 internal object VulkanNative {
     internal const val LIBRARY_NAME: String = "lumen_vulkan"
 
-    @Volatile
-    private var loadAttempted: Boolean = false
+    private val loader = VulkanLibraryLoader(LIBRARY_NAME) { name ->
+        System.loadLibrary(name)
+    }
 
-    @Volatile
-    var isLoaded: Boolean = false
-        private set
+    val isLoaded: Boolean
+        get() = loader.isLoaded
 
-    @Volatile
-    var loadError: Throwable? = null
-        private set
-
-    private val loadLock = Any()
+    val loadError: Throwable?
+        get() = loader.loadError
 
     /**
-     * Loads `liblumen_vulkan.so` once, capturing [UnsatisfiedLinkError] or
-     * [SecurityException] instead of crashing the caller on unsupported devices
-     * or missing native libraries.
+     * Loads `liblumen_vulkan.so` once, atomically publishing the completed
+     * outcome and capturing [UnsatisfiedLinkError] or [SecurityException].
      */
-    fun ensureLoaded(): Boolean {
-        if (loadAttempted) return isLoaded
-        synchronized(loadLock) {
-            if (loadAttempted) return isLoaded
-            loadAttempted = true
-            try {
-                System.loadLibrary(LIBRARY_NAME)
-                isLoaded = true
-                loadError = null
-            } catch (e: UnsatisfiedLinkError) {
-                isLoaded = false
-                loadError = e
-            } catch (e: SecurityException) {
-                isLoaded = false
-                loadError = e
-            }
-            return isLoaded
-        }
-    }
+    fun ensureLoaded(): Boolean = loader.ensureLoaded()
 
     /**
      * Creates a native Vulkan renderer bound to [surface].
