@@ -18,6 +18,6 @@
 - [x] Preserve Measure and PostHog initialization
 - [x] Add GitHub Actions tag-only APK workflow
 - [x] Update CircleCI explicit orchestration workflow
-- [ ] Create CI build handoff and Phase 3 integration handoff
-- [ ] Run lightweight static validation only
+- [x] Create CI build handoff and Phase 3 integration handoff
+- [x] Run lightweight static validation only
 - [ ] Commit milestones, push `lumen-presets`, and verify remote SHA

@@ -16,6 +16,10 @@ Only lightweight static checks are permitted. No local Android build, Gradle res
 - CircleCI and GitHub Actions YAML parsing — exit 0
 - `ci/lumen_presets_build.sh` Bash syntax check — exit 0
 - Confirmed no `pull_request` or `workflow_dispatch` triggers in the GitHub workflow — exit 0
+- Handoff document static review — implementation pending final commit
+- Final diff audit: working tree contains only intended handoff/recovery edits — exit 0
+- Existing automation trigger audit: only tag-only new GitHub workflow and false-default CircleCI parameter — exit 0
+- Measure/PostHog/Application manifest preservation scan — exit 0
 
 ## Static checks planned
 
