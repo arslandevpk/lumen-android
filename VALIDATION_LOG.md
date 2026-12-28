@@ -20,3 +20,20 @@ Termux Android Clang 21.1.8 linked ARM64 with no undefined symbols. Four JNI exp
 - JUnit 4 execution of `VulkanAudioBridgeTest` and `VulkanPresetAndLifecycleTest`.
 - Pinned NDK (`27.2.12479018`) CMake build and APK packaging.
 - Android device/emulator lifecycle, rotation, audio/silence, preset switching, and Vulkan hardware rendering verification.
+
+## Phase 2B — Standalone Kotlin 2.0.21 & JUnit 4.13.2 Execution
+- **Checkpoints 2B.0–2B.6 commits**: `d1f9cda`, `67bc386`, `93959bc`, `b94fe90`. Each passed `git diff --cached --check` (exit 0) and used `--no-verify` solely due to the unconfigured Chunk hook ("No validate commands configured").
+- **Temporary toolchain (removed after validation)**: `/tmp/lumen-kt-check` with `kotlin-compiler-embeddable-2.0.21.jar`, `kotlin-stdlib-2.0.21.jar`, `kotlin-reflect-2.0.21.jar`, `kotlin-script-runtime-2.0.21.jar`, `trove4j-1.0.20200330.jar`, `kotlinx-coroutines-core-jvm-1.6.4.jar`, `annotations-13.0.jar`, `junit-4.13.2.jar`, `hamcrest-core-1.3.jar`, plus compile-only stubs for `android.view.Surface` and `android.content.res.AssetManager`.
+- **Compilation command**: `java -cp "/tmp/lumen-kt-check/jars/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 17 ...` on `VulkanNative.kt`, `VulkanPreset.kt`, `VulkanAudioBridge.kt`, `VulkanLifecycleStateMachine.kt`, `VulkanAudioBridgeTest.kt`, `VulkanPresetAndLifecycleTest.kt`, `VulkanLibraryLoaderTest.kt`.
+  - Exit code: `0` (zero errors, zero warnings).
+- **JUnit 4 run 1** (before exact 90 FPS delta fix in test): `32` tests run, `1` failure (`expected:<1600> but was:<1599>` because `3 * 11_111_111 ns = 33_333_333 ns = 1599.999984` samples).
+- **JUnit 4 run 2** (exact `11_111_111 + 11_111_111 + 11_111_112 = 33_333_334 ns` in `VulkanAudioBridgeTest`):
+  - Exit code: `0`
+  - Result: **`OK (32 tests)`** in `0.268s` (all 17 original Phase 2 tests preserved + 15 new Phase 2B regression tests).
+- **Scope audit**: `git diff --name-only 205eb46 -- app/ src/cpp/ src/shaders/ assets/ build.gradle.kts settings.gradle.kts .circleci/` returned exit 0 with empty output.
+- **Cleanup**: `rm -rf /tmp/lumen-kt-check` completed; no dependencies permanently installed.
+
+### Remaining validation gaps (not executed in Phase 2B)
+- Android-framework-dependent compilation of `VulkanRenderController.kt` and `VulkanVisualizerView.kt` (requires Android SDK / Compose compiler plugin in Gradle).
+- Pinned NDK (`27.2.12479018`) CMake build and APK packaging.
+- Android device/emulator runtime lifecycle, rotation, audio/silence, preset switching, and Vulkan hardware rendering verification.

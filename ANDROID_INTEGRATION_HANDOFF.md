@@ -130,3 +130,26 @@ Remaining integration steps for Copilot (in recommended order):
 - `kotlinc` / Gradle compilation (not installed; `ANDROID_HOME` and `ANDROID_SDK_ROOT` unset).
 - JUnit 4 execution of `VulkanAudioBridgeTest` and `VulkanPresetAndLifecycleTest`.
 - Pinned NDK build, APK packaging, Android runtime lifecycle tests, and GPU Vulkan rendering verification.
+
+## 9. Phase 2B Corrective Engineering Updates
+
+Commits on `lumen-presets` after `2e03d97`: `d1f9cda`, `67bc386`, `93959bc`, `b94fe90` (+ final doc commit).
+
+| Defect | Correction | File(s) |
+| --- | --- | --- |
+| Surface teardown timeout could return silently while native work remained active | Added caller-thread atomic `teardownEpoch` barrier, `VulkanTeardownResult` (`COMPLETED`/`NO_THREAD`/`POST_REJECTED`/`INTERRUPTED`/`TIMED_OUT`), permanent `teardownTimedOut` latch on timeout, non-blocking lock discipline, and explicit `Failed` emission | `VulkanRenderController.kt` |
+| Compose `lifecycleOwner` replacement could reuse a released controller | Keyed `remember(appContext, audioBridge, lifecycleOwner)` so changing `lifecycleOwner` or `audioBridge` creates a fresh controller | `VulkanVisualizerView.kt` |
+| Window visibility could override activity pause (and vice versa) | Tracked `isActivityResumed` and `isWindowVisible` independently; effective rendering and audio activity require both plus surface/size/handle | `VulkanLifecycleStateMachine.kt`, `VulkanRenderController.kt`, `VulkanVisualizerView.kt` |
+| Native library loading race (`loadAttempted` set before load completed) | Extracted atomic `VulkanLibraryLoader` with single immutable `@Volatile` `LoadState` (`Unloaded` -> `Loaded` / `Failed(error)`) | `VulkanNative.kt` |
+| Fixed 512-sample silence underflow regardless of refresh rate / frame delta | Added monotonic frame-timestamp pacing with fractional remainder carry, 100 ms gap clamp, duplicate/backwards guard, 1-frame jitter grace, sustained partial underflow zero-padding, and timing reset on pause/resume/rate change | `VulkanAudioBridge.kt`, `VulkanRenderController.kt` |
+| Redundant native `resize()` after preset switch | Tracked `appliedNativeWidth`/`appliedNativeHeight` per native handle with single authoritative `applyResizeIfNeededOnThread()` path | `VulkanLifecycleStateMachine.kt`, `VulkanRenderController.kt` |
+| Rapid resize/preset queue buildup & listener thread/exception safety | Coalesced pending resize and preset requests to latest value; dispatched `onStateChanged` asynchronously on main looper with exception isolation | `VulkanRenderController.kt` |
+
+### Native Limitation Reserved for Codex
+- `VulkanPresetRenderer::render()` calls `vkWaitForFences(..., UINT64_MAX)` (`src/cpp/VulkanPresetRenderer.cpp:792`) and swallows caught Vulkan exceptions via `cleanup()` without returning a status to Kotlin. Absolute preemption of an already-entered blocking Vulkan call and deterministic failure propagation require native changes by Codex (ABI left untouched in Phase 2B).
+- Recommended Kotlin integration point once Codex adds native failure reporting: inside `VulkanRenderController.onDoFrame()`, check the returned status/error code immediately after `VulkanNative.render()` and route failures through `handleNativeErrorOnThread(...)`.
+
+### Phase 2B Verified Test Results
+- Compiled `VulkanNative.kt`, `VulkanPreset.kt`, `VulkanAudioBridge.kt`, `VulkanLifecycleStateMachine.kt`, and all 3 JUnit 4 test suites (`VulkanAudioBridgeTest`, `VulkanPresetAndLifecycleTest`, `VulkanLibraryLoaderTest`) with temporary Kotlin 2.0.21 (`-jvm-target 17`, zero errors, zero warnings; `Surface`/`AssetManager` compile-only stubs).
+- Executed `org.junit.runner.JUnitCore`: **`OK (32 tests)`** in `0.268s` (all 17 Phase 2 tests preserved + 15 new Phase 2B regression tests).
+- Temporary `/tmp/lumen-kt-check` removed. Android-framework-dependent compilation (`VulkanRenderController.kt`, `VulkanVisualizerView.kt`), NDK build, APK packaging, and GPU device rendering remain pending in Gradle/device environments.
