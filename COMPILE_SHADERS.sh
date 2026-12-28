@@ -5,9 +5,10 @@
 
 set -e
 
-# Path definitions
-SHADER_DIR="$1"
-OUTPUT_DIR="${SHADER_DIR}/assets/vulkan"
+# Path definitions — resolve relative to repo root
+REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
+SHADER_DIR="${1:-$REPO_ROOT/src/shaders}"
+OUTPUT_DIR="${REPO_ROOT}/assets/vulkan"
 
 echo "Compiling shaders from $SHADER_DIR to $OUTPUT_DIR"
 

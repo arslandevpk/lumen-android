@@ -26,30 +26,33 @@ void AudioDSPProcessor::reset() {
 }
 
 void AudioDSPProcessor::computeAverages(const float* pcm, size_t count) {
-    float sumRMS = 0.0f;
-    float peakRMS = 0.0f;
+    float rmsSum = 0.0f;
+    float peak = 0.0f;
 
     for (size_t i = 0; i < count; ++i) {
         float sample = pcm[i];
         float absSample = fabsf(sample);
 
-        // Running peak for normalization
-        if (absSample > m_peakRMS) {
-            m_peakRMS = absSample;
+        // Track true peak
+        if (absSample > peak) {
+            peak = absSample;
         }
 
-        // RMS - windowed over last 256 samples
-        m_peakRMS += absSample * absSample;
+        // Accumulate sum of squares for RMS
+        rmsSum += sample * sample;
     }
 
-    m_peakRMS = sqrtf(m_peakRMS / count);
+    float currentRMS = sqrtf(rmsSum / (count + 1e-9f));
 
-    // Update running average (smoother response)
+    // Smooth running RMS
+    m_peakRMS = m_peakRMS * 0.9f + currentRMS * 0.1f;
+
+    // Running average
     static constexpr float smoothing = 0.1f;
-    m_averageRMS = m_averageRMS * (1.0f - smoothing) + m_peakRMS * smoothing;
+    m_averageRMS = m_averageRMS * (1.0f - smoothing) + currentRMS * smoothing;
 
-    // Gain normalization target
-    const float normalizerTarget = 0.7f;  // Keep output between 0.7-0.9 for good visual impact
+    // Gain normalization
+    const float normalizerTarget = 0.7f;
     m_gain = normalizerTarget / (m_averageRMS + 1e-6f);
     m_gain = std::clamp(m_gain, 0.5f, 3.0f);
 }
@@ -110,40 +113,74 @@ void AudioDSPProcessor::computeTransient(const float* rms, int32_t sampleRate, i
 }
 
 void AudioDSPProcessor::applyGainNormalizer() {
-    // Soft limiter to prevent harsh clipping
-    if (m_gain > 1.0f) {
-        if (m_gain > 3.0f) m_gain = 3.0f;
-    } else {
-        // Gentle boost for quiet audio
-        if (m_gain < 0.5f) m_gain = 0.5f;
-    }
+    // Soft limiter
+    m_gain = std::clamp(m_gain, 0.5f, 3.0f);
 }
 
-void AudioDSPProcessor::applyEnvelopeSmoothing() {
-    // Smooth bass/mid/treble transitions
-    const float attack = 0.2f;
-    const float decay = 0.002f;
+// ── External spectrum injection (from JNI FFT data) ────────────
 
-    m_bass = m_bass * (1.0f - attack) + m_bass * attack;
-    m_mid = m_mid * (1.0f - attack) + m_mid * attack;
-    m_treble = m_treble * (1.0f - attack) + m_treble * attack;
+void AudioDSPProcessor::setExternalSpectrum(const float* data, size_t count) {
+    size_t copyLen = count < 128 ? count : 128;
+    for (size_t i = 0; i < 128; ++i)
+        m_spectrum[i] = (i < copyLen) ? data[i] : 0.0f;
+}
+
+// ── processFrame() — entry point for Vulkan renderer ───────────
+
+void AudioDSPProcessor::processFrame(const float* pcm, size_t pcmCount, int32_t sampleRate) {
+    if (!pcm || pcmCount == 0) return;
+    process(pcm, pcmCount, sampleRate);
+}
+
+// ── process() — internal analysis pipeline ─────────────────────
+
+void AudioDSPProcessor::applyEnvelopeSmoothing() {
+    // Smooth bass/mid/treble transitions against envelope state
+    const float attack = 0.3f;
+    const float decay  = 0.02f;
+
+    // Fast attack / slow decay on each band envelope
+    if (m_bass > m_bassEnvelope) {
+        m_bassEnvelope += (m_bass - m_bassEnvelope) * attack;
+    } else {
+        m_bassEnvelope -= (m_bassEnvelope - m_bass) * decay;
+    }
+    if (m_mid > m_midEnvelope) {
+        m_midEnvelope += (m_mid - m_midEnvelope) * attack;
+    } else {
+        m_midEnvelope -= (m_midEnvelope - m_mid) * decay;
+    }
+    if (m_treble > m_trebleEnvelope) {
+        m_trebleEnvelope += (m_treble - m_trebleEnvelope) * attack;
+    } else {
+        m_trebleEnvelope -= (m_trebleEnvelope - m_treble) * decay;
+    }
+
+    // Apply smoothed values back
+    m_bass   = m_bassEnvelope;
+    m_mid    = m_midEnvelope;
+    m_treble = m_trebleEnvelope;
 }
 
 void AudioDSPProcessor::process(const float* pcm, size_t pcmCount, int32_t sampleRate) {
-    // Compute spectrum via FFT-like binning (since we have FloatArray, can do simple windowed average)
-    // For simplicity in this demo, we'll do a simple frequency binning
+    // Build a simple magnitude spectrum from PCM by time-domain windowing.
+    // This is a fallback when no FFT is available from the caller.
+    // For proper frequency analysis, the caller should provide FFT data
+    // via setExternalSpectrum() before calling processFrame().
 
     float spectrum[128];
-    for (int i = 0; i < 128; ++i) {
-        int startIdx = (i * pcmCount) / 256; // Rough estimate
-        int endIdx = ((i + 1) * pcmCount) / 256;
-        if (endIdx > pcmCount) endIdx = pcmCount;
+    for (int i = 0; i < 128; ++i) spectrum[i] = 0.0f;
 
-        float sum = 0.0f;
-        for (int j = startIdx; j < endIdx; ++j) {
-            sum += fabsf(pcm[j]);
+    if (pcmCount > 0) {
+        size_t binsPerSegment = std::max(pcmCount / 128, size_t(1));
+        for (size_t i = 0; i < 128 && i * binsPerSegment < pcmCount; ++i) {
+            size_t start = i * binsPerSegment;
+            size_t end   = std::min(start + binsPerSegment, pcmCount);
+            float sum = 0.0f;
+            for (size_t j = start; j < end; ++j)
+                sum += fabsf(pcm[j]);
+            spectrum[i] = sum / (end - start);
         }
-        spectrum[i] = sum / (endIdx - startIdx);
     }
 
     computeAverages(pcm, pcmCount);
@@ -153,11 +190,10 @@ void AudioDSPProcessor::process(const float* pcm, size_t pcmCount, int32_t sampl
     applyEnvelopeSmoothing();
 
     // Copy to output
-    for (int i = 0; i < 128; ++i) {
+    for (int i = 0; i < 128; ++i)
         m_spectrum[i] = spectrum[i];
-    }
 
-    for (int i = 0; i < 48; ++i) {
-        m_bands[i] = (i < 12) ? m_bass : ((i < 48) ? m_mid : m_treble);
-    }
+    // Band distribution
+    for (int i = 0; i < 48; ++i)
+        m_bands[i] = (i < 12) ? m_bass : m_mid;
 }

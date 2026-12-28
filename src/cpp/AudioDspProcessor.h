@@ -23,7 +23,17 @@ public:
     float getGain() const { return m_gain; }
 
     const float* getSpectrum() const { return m_spectrum; }
+    size_t getSpectrumSize() const { return 128; }
     const float* getBands() const { return m_bands; }
+    size_t getBandsSize() const { return 48; }
+
+    // New interface for JNI/VulkanPresetRenderer
+    void processFrame(const float* pcm, size_t pcmCount, int32_t sampleRate);
+    float getBeatFrac() const { return m_beatPulse; }
+    float getGain() const { return m_gain; }
+    const float* getOutputSpectrum() const { return m_spectrum; }
+    size_t getOutputSpectrumSize() const { return 128; }
+    void setExternalSpectrum(const float* data, size_t count);
 
 private:
     // Analysis state
@@ -52,7 +62,7 @@ private:
 
     void computeAverages(const float* pcm, size_t count);
     void computeBands(const float* spectrum, size_t count);
-    void computeTransient(const float* rms, int32_t sampleRate, int32_t frameTime);
+    void computeTransient(const float* rms, int32_t sampleRate, int64_t frameTime);
     void applyGainNormalizer();
     void applyEnvelopeSmoothing();
 };
