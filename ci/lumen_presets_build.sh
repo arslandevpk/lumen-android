@@ -40,7 +40,7 @@ if [[ "${CIRCLE_BRANCH:-}" != "lumen-presets" ]]; then
   exit 1
 fi
 
-git fetch origin lumen-presets --depth=250 >/dev/null
+git fetch origin refs/heads/lumen-presets:refs/remotes/origin/lumen-presets >/dev/null
 verified_sha="${CIRCLE_SHA1:-}"
 if [[ -z "$verified_sha" ]]; then
   verified_sha="$(git rev-parse HEAD)"
@@ -55,7 +55,7 @@ git merge-base --is-ancestor "$verified_sha" "origin/lumen-presets"
 test "$(git rev-parse "$verified_sha^{commit}")" = "$verified_sha"
 
 short_sha="${verified_sha:0:12}"
-tag="lumen-ci-build-${CIRCLE_PIPELINE_NUMBER:-manual}-${short_sha}"
+tag="lumen-ci-build-${LUMEN_PIPELINE_NUMBER#p}-${short_sha}"
 status="$(curl -sS -o "$work_dir/tag.json" -w "%{http_code}" \
   -H "Authorization: Bearer $LUMEN_GITHUB_TOKEN" \
   "$api/repos/$repo/git/ref/tags/$tag")"
@@ -82,10 +82,10 @@ run_id=""
 for attempt in $(seq 1 60); do
   curl -sS \
     -H "Authorization: Bearer $LUMEN_GITHUB_TOKEN" \
-    "$api/repos/$repo/actions/workflows/$workflow/runs?head_sha=$verified_sha&event=push&per_page=20" \
+    "$api/repos/$repo/actions/runs?head_sha=$verified_sha&event=push&per_page=20" \
     > "$work_dir/runs.json"
-  run_id="$(jq -r --arg sha "$verified_sha" \
-    '.workflow_runs[]? | select(.head_sha==$sha) | select(.head_branch==null) | .id' \
+  run_id="$(jq -r --arg tag "$tag" --arg sha "$verified_sha" \
+    '.workflow_runs[]? | select(.head_sha==$sha) | select(.display_title==("Lumen "+$tag)) | .id' \
     "$work_dir/runs.json" | head -n1)"
   if [[ -n "$run_id" && "$run_id" != "null" ]]; then
     break
@@ -98,7 +98,7 @@ if [[ -z "$run_id" ]]; then
 fi
 
 result=""
-for attempt in $(seq 1 120); do
+for attempt in $(seq 1 200); do
   curl -sS -H "Authorization: Bearer $LUMEN_GITHUB_TOKEN" \
     "$api/repos/$repo/actions/runs/$run_id" > "$work_dir/run.json"
   status="$(jq -r '.status // empty' "$work_dir/run.json")"
@@ -130,8 +130,15 @@ curl -fLsS \
   "$api/repos/$repo/actions/artifacts/$artifact_id/zip" \
   -o "$work_dir/artifact.zip"
 mkdir -p "$artifact_dir"
-unzip -q "$work_dir/artifact.zip" -d "$work_dir/download"
-unzip -j -q "$work_dir/artifact.zip" app-debug.apk -d "$work_dir/download"
+mkdir -p "$work_dir/download"
+for entry in app-debug.apk build-metadata.txt app-debug.apk.sha256; do
+  unzip -p "$work_dir/artifact.zip" "$entry" > "$work_dir/download/$entry"
+done
+meta="$work_dir/download/build-metadata.txt"
+grep -Fx "git_sha=$verified_sha" "$meta"
+grep -Fx "triggering_tag=$tag" "$meta"
+grep -Fx "github_run_id=$run_id" "$meta"
+test "$(cut -d' ' -f1 "$work_dir/download/app-debug.apk.sha256")" = "$(sha256sum "$work_dir/download/app-debug.apk" | cut -d' ' -f1)"
 intermediate="$work_dir/download/app-debug.apk"
 test -s "$intermediate"
 
@@ -145,6 +152,7 @@ unset LUMEN_KEYSTORE_BASE64
 
 android_home="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 test -n "$android_home"
+sdkmanager "build-tools;35.0.0" "ndk;27.2.12479018"
 build_tools="$android_home/build-tools/35.0.0"
 aapt="$build_tools/aapt"
 zipalign="$build_tools/zipalign"
@@ -152,7 +160,7 @@ apksigner="$build_tools/apksigner"
 test -x "$zipalign" && test -x "$apksigner" && test -x "$aapt"
 
 aligned="$work_dir/app-debug-aligned.apk"
-"$zipalign" -f 4 "$intermediate" "$aligned"
+"$zipalign" -f -P 16 4 "$intermediate" "$aligned"
 final="$artifact_dir/app-debug.apk"
 "$apksigner" sign \
   --ks "$keystore" \
@@ -167,7 +175,7 @@ keystore_cert="$work_dir/keystore-cert.txt"
 keytool -exportcert -rfc \
   -keystore "$keystore" \
   -storetype PKCS12 \
-  -storepass "$LUMEN_KEYSTORE_PASSWORD" \
+  -storepass:env LUMEN_KEYSTORE_PASSWORD \
   -alias "$LUMEN_KEY_ALIAS" \
   > "$keystore_cert"
 keystore_fp="$(openssl x509 -in "$keystore_cert" -noout -fingerprint -sha256 \
@@ -217,7 +225,7 @@ for symbol in \
   Java_com_lumen_viz_ui_VulkanNative_render \
   Java_com_lumen_viz_ui_VulkanNative_destroy; do
   llvm_nm="$android_home/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
-  "$llvm_nm" -D "$work_dir/native/liblumen_vulkan.so" | grep -q "$symbol"
+  "$llvm_nm" -D "$work_dir/native/liblumen_vulkan.so" | grep "$symbol" >/dev/null
 done
 
 sha256sum "$final" > "$artifact_dir/app-debug.apk.sha256"

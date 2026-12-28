@@ -1,5 +1,6 @@
 name: Lumen Presets APK
 
+run-name: Lumen ${{ github.ref_name }}
 on:
   push:
     tags:
@@ -52,7 +53,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --licenses < <(yes) >/dev/null
           sdkmanager "platforms;android-35" "build-tools;35.0.0" \
             "ndk;27.2.12479018" "cmake;3.22.1"
 
@@ -78,7 +79,7 @@ jobs:
           apk="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$apk"
           build_tools="${ANDROID_SDK_ROOT}/build-tools/35.0.0"
-          package_id="$("$build_tools/aapt" dump badging "$apk" | awk -F\"'\" '/^package: name=/{print $2}')"
+          package_id="$("$build_tools/aapt" dump badging "$apk" | awk -F"'" '/^package: name=/{print $2}')"
           test "$package_id" = "com.lumen.viz"
           entries="$(unzip -Z1 "$apk")"
           for lib in liblumen_milkdrop.so liblumen_mic.so liblumen_vulkan.so liboboe.so; do

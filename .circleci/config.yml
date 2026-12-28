@@ -16,6 +16,11 @@ jobs:
       - checkout
       - run:
           name: Orchestrate explicit lumen-presets remote build
+          no_output_timeout: 60m
+          environment:
+            BUILD_LUMEN_PRESETS: "true"
+            LUMEN_PRESETS_EXPECTED_SHA: "<< pipeline.parameters.lumen_presets_expected_sha >>"
+            LUMEN_PIPELINE_NUMBER: "p<< pipeline.number >>"
           command: bash ci/lumen_presets_build.sh
       - store_artifacts:
           path: lumen-presets-artifacts
