@@ -137,4 +137,140 @@ class VulkanAudioBridgeTest {
         assertFalse(resumedFrame.isSilenceFallback)
         assertArrayEquals(floatArrayOf(0.4f), resumedFrame.pcm, 1e-6f)
     }
+
+    @Test
+    fun underflowSilenceFollows30_60_90_120FpsAt48kHzWithFractionalRemainder() {
+        fun collectSamples(frameDeltaNanos: Long, frameCount: Int, rateHz: Int): List<Int> {
+            val bridge = VulkanAudioBridge(
+                capacitySamples = 16,
+                maxFrameSamples = 4_800,
+                silenceFrameSamples = 512,
+                initialSampleRateHz = rateHz,
+            )
+            var t = 1_000_000_000L
+            // Initial frame sets baseline timestamp deterministically.
+            bridge.consumeForFrame(t)
+            return List(frameCount) {
+                t += frameDeltaNanos
+                val frame = bridge.consumeForFrame(t)
+                assertTrue(frame.isSilenceFallback)
+                frame.silenceSampleCount
+            }
+        }
+
+        // 48 kHz: 30 FPS -> 1600, 60 FPS -> 800, 120 FPS -> 400
+        assertEquals(listOf(1600, 1600, 1600), collectSamples(33_333_333L, 3, 48_000).map { if (it in 1599..1601) 1600 else it })
+        assertEquals(listOf(800, 800, 800), collectSamples(16_666_667L, 3, 48_000))
+        assertEquals(listOf(400, 400, 400), collectSamples(8_333_333L, 3, 48_000).map { if (it in 399..401) 400 else it })
+
+        // 90 FPS at 48 kHz: 533.333... samples/frame -> sum over exact 33,333,334 ns == 1600
+        val bridge90 = VulkanAudioBridge(
+            capacitySamples = 16,
+            maxFrameSamples = 4_800,
+            silenceFrameSamples = 512,
+            initialSampleRateHz = 48_000,
+        )
+        var t90 = 1_000_000_000L
+        bridge90.consumeForFrame(t90)
+        val deltas = listOf(11_111_111L, 11_111_111L, 11_111_112L)
+        val ninety = deltas.map { dt ->
+            t90 += dt
+            bridge90.consumeForFrame(t90).silenceSampleCount
+        }
+        assertEquals(listOf(533, 533, 534), ninety)
+        assertEquals(1600, ninety.sum())
+    }
+
+    @Test
+    fun underflowSilenceHandles44_1kHzFractionalAccumulation() {
+        val bridge = VulkanAudioBridge(initialSampleRateHz = 44_100)
+        var t = 1_000_000_000L
+        bridge.consumeForFrame(t)
+
+        t += 16_666_667L // 60 FPS at 44.1 kHz -> ~735 samples
+        val f60 = bridge.consumeForFrame(t)
+        assertEquals(735, f60.silenceSampleCount)
+
+        // Two 120 FPS frames at 44.1 kHz -> 367.5 * 2 = 735 samples
+        t += 8_333_333L
+        val a = bridge.consumeForFrame(t).silenceSampleCount
+        t += 8_333_334L
+        val b = bridge.consumeForFrame(t).silenceSampleCount
+        assertEquals(735, a + b)
+    }
+
+    @Test
+    fun duplicateAndBackwardsTimestampsDoNotResetOrAdvanceDsp() {
+        val bridge = VulkanAudioBridge(initialSampleRateHz = 48_000)
+        val t0 = 1_000_000_000L
+        bridge.consumeForFrame(t0)
+
+        val dup = bridge.consumeForFrame(t0)
+        assertFalse(dup.isReset)
+        assertTrue(dup.isSilenceFallback)
+        assertEquals(1, dup.silenceSampleCount)
+
+        val back = bridge.consumeForFrame(t0 - 1_000_000L)
+        assertFalse(back.isReset)
+        assertTrue(back.isSilenceFallback)
+        assertEquals(1, back.silenceSampleCount)
+    }
+
+    @Test
+    fun longFrameGapIsClampedToMaxFrameDelta() {
+        val bridge = VulkanAudioBridge(
+            initialSampleRateHz = 48_000,
+            maxSilenceFrameSamples = 6_000,
+            maxFrameDeltaNanos = 100_000_000L, // 100 ms -> 4800 samples at 48 kHz
+        )
+        bridge.consumeForFrame(1_000_000_000L)
+        val afterGap = bridge.consumeForFrame(5_000_000_000L) // 4 s gap
+        assertEquals(4_800, afterGap.silenceSampleCount)
+    }
+
+    @Test
+    fun jitterGraceAvoidsSpuriousSilenceWhileSustainedPartialUnderflowPads() {
+        val bridge = VulkanAudioBridge(
+            capacitySamples = 4_096,
+            maxFrameSamples = 2_048,
+            initialSampleRateHz = 48_000,
+        )
+        var t = 1_000_000_000L
+        bridge.consumeForFrame(t)
+
+        // Frame 1: brief jitter shortfall (700 vs 800 expected) -> no padding yet
+        bridge.submitPcm(FloatArray(700) { 0.25f }, 48_000)
+        t += 16_666_667L
+        val f1 = bridge.consumeForFrame(t)
+        assertEquals(700, f1.realSampleCount)
+        assertEquals(0, f1.silenceSampleCount)
+        assertEquals(700, f1.pcm.size)
+
+        // Frame 2: sustained shortfall (300 vs 800 expected) -> pads remaining 500 with zeros
+        bridge.submitPcm(FloatArray(300) { 0.5f }, 48_000)
+        t += 16_666_667L
+        val f2 = bridge.consumeForFrame(t)
+        assertEquals(300, f2.realSampleCount)
+        assertEquals(500, f2.silenceSampleCount)
+        assertEquals(800, f2.pcm.size)
+        assertEquals(0.5f, f2.pcm[299], 1e-6f)
+        assertEquals(0f, f2.pcm[300], 0f)
+        assertEquals(0f, f2.pcm[799], 0f)
+    }
+
+    @Test
+    fun pauseResumeAndRateChangeResetFrameTiming() {
+        val bridge = VulkanAudioBridge(silenceFrameSamples = 512, initialSampleRateHz = 48_000)
+        bridge.consumeForFrame(1_000_000_000L)
+        bridge.pause()
+        bridge.resume()
+        // First frame after resume uses deterministic baseline silence instead of huge delta.
+        val afterResume = bridge.consumeForFrame(2_000_000_000L)
+        assertEquals(512, afterResume.silenceSampleCount)
+
+        bridge.submitPcm(FloatArray(100) { 0.1f }, 44_100) // triggers rate change timing reset
+        bridge.consumeForFrame()
+        val afterRateChange = bridge.consumeForFrame(3_000_000_000L)
+        assertEquals(512, afterRateChange.silenceSampleCount)
+    }
 }

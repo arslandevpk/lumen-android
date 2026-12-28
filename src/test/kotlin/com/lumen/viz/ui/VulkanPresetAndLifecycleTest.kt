@@ -133,4 +133,112 @@ class VulkanPresetAndLifecycleTest {
         assertFalse(sm.onResume())
         assertFalse(sm.onPresetChanged(VulkanPreset.SYNTHWAVE_HORIZON))
     }
+
+    @Test
+    fun windowVisibilityNeverOverridesActivityPauseAndViceVersa() {
+        val sm = VulkanLifecycleStateMachine(
+            initialPreset = VulkanPreset.NEBULA_TUNNEL,
+            initialActivityResumed = false,
+            initialWindowVisible = false,
+        )
+        sm.onSurfaceCreated()
+        sm.onSurfaceSizeChanged(1080, 1920)
+        assertFalse(sm.canInitializeNative)
+        assertFalse(sm.shouldScheduleFrames)
+
+        // Window becomes visible while activity is still paused -> must remain inactive.
+        assertTrue(sm.setWindowVisible(true))
+        assertFalse(sm.setWindowVisible(true)) // idempotent
+        assertFalse(sm.isEffectivelyActive)
+        assertFalse(sm.canInitializeNative)
+        assertFalse(sm.shouldScheduleFrames)
+
+        // Window hides, activity resumes -> still inactive because window is hidden.
+        assertTrue(sm.setWindowVisible(false))
+        assertTrue(sm.setActivityResumed(true))
+        assertFalse(sm.isEffectivelyActive)
+        assertFalse(sm.canInitializeNative)
+
+        // Window becomes visible while activity is resumed -> now active.
+        assertTrue(sm.setWindowVisible(true))
+        assertTrue(sm.isEffectivelyActive)
+        assertTrue(sm.canInitializeNative)
+        sm.onNativeCreated(true)
+        assertTrue(sm.shouldScheduleFrames)
+
+        // Activity pauses while window stays visible -> stops rendering.
+        assertTrue(sm.setActivityResumed(false))
+        assertFalse(sm.isEffectivelyActive)
+        assertFalse(sm.shouldScheduleFrames)
+    }
+
+    @Test
+    fun redundantNativeResizeIsSuppressedAndResetOnHandleChange() {
+        val sm = VulkanLifecycleStateMachine(VulkanPreset.NEBULA_TUNNEL)
+        sm.onSurfaceCreated()
+        sm.onSurfaceSizeChanged(1080, 2400)
+        assertFalse(sm.needsNativeResize()) // no handle yet
+
+        sm.onNativeCreated(true)
+        assertTrue(sm.needsNativeResize()) // initial apply needed
+
+        sm.markNativeSizeApplied(1080, 2400)
+        assertFalse(sm.needsNativeResize()) // already applied
+
+        // Same size event does not re-trigger resize.
+        assertFalse(sm.onSurfaceSizeChanged(1080, 2400))
+        assertFalse(sm.needsNativeResize())
+
+        // Orientation change triggers resize.
+        assertTrue(sm.onSurfaceSizeChanged(2400, 1080))
+        assertTrue(sm.needsNativeResize())
+        sm.markNativeSizeApplied(2400, 1080)
+        assertFalse(sm.needsNativeResize())
+
+        // Preset switch resets applied size tracking for the new handle.
+        assertTrue(sm.onPresetChanged(VulkanPreset.PARTICLE_OCEAN))
+        sm.onNativeDestroyed()
+        sm.onNativeCreated(true)
+        assertTrue(sm.needsNativeResize())
+    }
+
+    @Test
+    fun surfaceRecreatedWhilePausedDoesNotInitializeOrSchedule() {
+        val sm = VulkanLifecycleStateMachine(
+            initialPreset = VulkanPreset.NEBULA_TUNNEL,
+            initialActivityResumed = false,
+            initialWindowVisible = true,
+        )
+        sm.onSurfaceCreated()
+        sm.onSurfaceSizeChanged(1080, 1920)
+        assertFalse(sm.canInitializeNative)
+        assertFalse(sm.shouldScheduleFrames)
+
+        sm.onSurfaceDestroyed()
+        sm.onSurfaceCreated()
+        sm.onSurfaceSizeChanged(1080, 1920)
+        assertFalse(sm.canInitializeNative)
+        assertFalse(sm.shouldScheduleFrames)
+
+        sm.setActivityResumed(true)
+        assertTrue(sm.canInitializeNative)
+        sm.onNativeCreated(true)
+        assertTrue(sm.shouldScheduleFrames)
+    }
+
+    @Test
+    fun releaseDuringPendingTransitionsIgnoresLaterEvents() {
+        val sm = VulkanLifecycleStateMachine()
+        sm.onSurfaceCreated()
+        sm.onSurfaceSizeChanged(640, 480)
+        sm.onNativeCreated(true)
+        assertTrue(sm.tryAcquireFrameSchedule())
+
+        val gen = sm.onRelease()
+        assertFalse(sm.setWindowVisible(true))
+        assertFalse(sm.setActivityResumed(true))
+        assertFalse(sm.onSurfaceSizeChanged(800, 600))
+        assertFalse(sm.tryAcquireFrameSchedule())
+        assertFalse(sm.onFrameCallbackFired(gen, 50_000_000L))
+    }
 }
