@@ -1,5 +1,6 @@
 package com.lumen.viz.ui
 
+import com.lumen.viz.diagnostics.LumenCapture
 import android.os.Handler
 import android.os.Looper
 import com.lumen.viz.diagnostics.DiagnosticsSession
@@ -81,6 +82,8 @@ internal class VulkanHealth {
         main.post {
             val fields = mutableMapOf<String, Any>("preset" to preset.nativeId, "status" to status)
             fields.putAll(counts)
+            LumenCapture.event(event, fields.mapValues { it.value.toString() },
+                warning = status != "active", failure = event == "vulkan_render_error")
             runCatching { DiagnosticsSession.event(event, fields.mapValues { it.value.toString() }) }
             runCatching { PostHog.capture(event, properties = fields) }
             runCatching {

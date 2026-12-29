@@ -1,5 +1,6 @@
 package com.lumen.viz.audio
 
+import com.lumen.viz.diagnostics.LumenCapture
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
@@ -161,6 +162,9 @@ class AudioEngine(private val context: Context) {
     /** Returns null on success, or an error message for the UI. */
     fun start(src: AudioSource, fileUri: Uri? = null): String? {
         val err = startSource(src, fileUri)
+        LumenCapture.event("audio_start", mapOf(
+            "source" to src.name, "status" to if (err == null) "started" else "failed"
+        ), failure = err != null)
         idle = err != null
         return err
     }
@@ -277,6 +281,59 @@ class AudioEngine(private val context: Context) {
 
     enum class StereoAnalysis { NONE, BANDS }
 
+    // Aggregate on the analysis thread, independent of optional screen recording.
+    private var windowStart = 0L
+    private var lastTick = 0L
+    private var ticks = 0
+    private var slowTicks = 0
+    private var peak = 0f
+    private var observedSource = AudioSource.DEMO
+
+    private fun reportHealth(frame: Frame, now: Long, gain: Float) {
+        val input = source
+        if (input != observedSource || now - lastTick > 1000 || now <= lastTick) {
+            observedSource = input
+            windowStart = now
+            ticks = 0
+            slowTicks = 0
+            peak = 0f
+        } else if (now - lastTick > 50) slowTicks++
+        lastTick = now
+        if (idle || input == AudioSource.DEMO) {
+            windowStart = now
+            ticks = 0
+            slowTicks = 0
+            peak = 0f
+            return
+        }
+        ticks++
+        peak = maxOf(peak, frame.intensity)
+        val elapsed = now - windowStart
+        if (elapsed < 5000) return
+        val captured = if (input == AudioSource.FILE) frame.sampleCapturedAtNs
+            else synchronized(lock) { latestSampleCaptureNs }
+        val age = if (captured > 0) (System.nanoTime() - captured) / 1_000_000 else -1L
+        val state = when {
+            input == AudioSource.FILE && !isPlaying() -> "paused"
+            captured == 0L -> "no_samples"
+            age > 500 -> "stale_samples"
+            peak < .01f -> "low_signal"
+            else -> "active"
+        }
+        LumenCapture.event("audio_analysis_health", mapOf(
+            "source" to input.name, "status" to state,
+            "sample_age_ms" to age.toString(), "sample_rate" to frame.sampleRateHz.toString(),
+            "fft_size" to (frame.effectiveFftSize ?: 0).toString(),
+            "analysis_hz" to (ticks * 1000L / elapsed).toString(),
+            "slow_ticks_50ms" to slowTicks.toString(), "peak_pct" to (peak * 100).toInt().toString(),
+            "gain_x100" to (gain * 100).toInt().toString()
+        ), warning = state == "no_samples" || state == "stale_samples" || slowTicks > 5)
+        windowStart = now
+        ticks = 0
+        slowTicks = 0
+        peak = 0f
+    }
+
     fun frame(
         nowMs: Long, sens: Float, milkdrop: Boolean = false,
         stereoAnalysis: StereoAnalysis = StereoAnalysis.NONE,
@@ -290,6 +347,7 @@ class AudioEngine(private val context: Context) {
         lastFrameMs = nowMs
         val sourceFrame = if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
         else render(nowMs, sens, milkdrop)
+        reportHealth(sourceFrame, nowMs, sens)
         if (!DiagnosticsSession.isActive()) return sourceFrame
         val sampleRange = if (idle) Triple(0L, 0L, 0L) else when {
             source == AudioSource.MIC || source == AudioSource.INTERNAL ->

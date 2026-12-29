@@ -189,7 +189,7 @@ test "$apk_cert" = "$keystore_fp"
 package_id="$("$aapt" dump badging "$final" | awk -F"'" '/^package: name=/{print $2}')"
 test "$package_id" = "com.lumen.viz"
 entries="$(unzip -Z1 "$final")"
-for lib in liblumen_milkdrop.so liblumen_mic.so liblumen_vulkan.so liboboe.so libc++_shared.so; do
+for lib in liblumen_milkdrop.so liblumen_mic.so liblumen_vulkan.so libcapture.so liboboe.so libc++_shared.so; do
   if grep -Fx "lib/arm64-v8a/$lib" <<<"$entries" >/dev/null; then
     echo "Verified native library: $lib"
   elif [[ "$lib" == "libc++_shared.so" ]]; then
@@ -215,7 +215,7 @@ for shader in \
 done
 
 mkdir -p "$work_dir/native"
-for lib in liblumen_milkdrop.so liblumen_mic.so liblumen_vulkan.so liboboe.so; do
+for lib in liblumen_milkdrop.so liblumen_mic.so liblumen_vulkan.so libcapture.so liboboe.so; do
   unzip -p "$final" "lib/arm64-v8a/$lib" > "$work_dir/native/$lib"
 done
 "$android_home/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \

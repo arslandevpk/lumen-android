@@ -1,9 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("sh.measure.android.gradle") version "0.15.0"
 }
+
+val bitdriftKey = providers.environmentVariable("BITDRIFT_SDK_KEY").orNull
+    ?: Properties().apply {
+        val local = rootProject.file("local.properties")
+        if (local.isFile) local.inputStream().use { load(it) }
+    }.getProperty("BITDRIFT_SDK_KEY", "")
+require(bitdriftKey.matches(Regex("[A-Za-z0-9+/=_-]*"))) { "Invalid Bitdrift key format" }
 
 android {
     namespace = "com.lumen.viz"
@@ -36,6 +45,7 @@ android {
         minSdk = 31          // Android 12
         targetSdk = 35       // Android 15
         versionCode = 2
+        buildConfigField("String", "BITDRIFT_SDK_KEY", "\"$bitdriftKey\"")
         versionName = "0.2.0"
         buildConfigField("String", "GIT_SHA", "\"${System.getenv("CIRCLE_SHA1") ?: "unknown"}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -89,6 +99,7 @@ android {
 
 dependencies {
     implementation("com.posthog:posthog-android:4.+")
+    implementation("io.bitdrift:capture:0.53.1")
     implementation("sh.measure:measure-android:0.24.1")
     implementation("com.google.oboe:oboe:1.10.0")
     implementation("org.apache.commons:commons-compress:1.28.0")

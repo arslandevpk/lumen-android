@@ -1,5 +1,6 @@
 package com.lumen.viz.ui
 
+import com.lumen.viz.diagnostics.LumenCapture
 import com.lumen.viz.BuildConfig
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -219,6 +220,18 @@ fun VisualizerScreen(
         mode.usesVeloRenderer || mode.usesVulkanRenderer -> 120f
         !intro && mode == VizMode.REFLECTIONS -> 120f
         else -> 90f
+    }
+    LaunchedEffect(active.id, selected, intro) {
+        if (!intro) LumenCapture.selection(presetTag, selected.name, active.category)
+    }
+    LaunchedEffect(diagnostics.state) {
+        LumenCapture.event("diagnostic_session", mapOf("state" to diagnostics.state.name),
+            failure = diagnostics.state == DiagnosticsState.FAILED)
+    }
+    LaunchedEffect(fftSize, hdrEnabled, fullscreen, displayRate) {
+        LumenCapture.event("display_settings", mapOf("fft_requested" to fftSize.toString(),
+            "hdr" to hdrEnabled.toString(), "fullscreen" to fullscreen.toString(),
+            "requested_hz" to displayRate.toString()))
     }
     LaunchedEffect(displayRate, lockVeloRefreshRate) {
         onDisplayRate(displayRate, lockVeloRefreshRate)
@@ -492,6 +505,9 @@ fun VisualizerScreen(
                                 }
                             },
                             onValueChangeFinished = {
+                                LumenCapture.event("sensitivity_changed", mapOf(
+                                    "step" to sensitivityStep.toString(),
+                                    "gain_x100" to (sensNow * 100).toInt().toString()))
                                 sensitivityDragging = false
                                 if (fullscreen) activity++
                             },
@@ -612,6 +628,34 @@ fun VisualizerScreen(
                                 TextButton(onClick = onShareDiagnostics) { Text("Share", color = ACCENT) }
                                 TextButton(onClick = onSaveDiagnostics) { Text("Save", color = ACCENT) }
                             }
+                        }
+                        androidx.compose.material3.HorizontalDivider(color = BORDER)
+                        Text("Bitdrift", color = FG, fontSize = 15.sp)
+                        Text("Mark a problem while it happens. No screen recording required.",
+                            color = MUTED, fontSize = 12.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = {
+                                val available = LumenCapture.sessionUrl() != null
+                                if (available) LumenCapture.event("lumen_issue_marker", mapOf(
+                                    "fft_requested" to fftSize.toString(),
+                                    "gain_x100" to (sensNow * 100).toInt().toString(),
+                                    "signal_pct" to (frame.intensity * 100).toInt().toString(),
+                                    "sample_rate" to frame.sampleRateHz.toString()
+                                ), warning = true)
+                                android.widget.Toast.makeText(sliderView.context,
+                                    if (available) "Issue marked locally" else "Bitdrift session unavailable",
+                                    android.widget.Toast.LENGTH_SHORT).show()
+                            }) { Text("Mark issue", color = ACCENT) }
+                            TextButton(onClick = {
+                                val context = sliderView.context
+                                val url = LumenCapture.sessionUrl()
+                                val opened = url != null && url.startsWith("https://") && runCatching {
+                                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse(url)))
+                                }.isSuccess
+                                if (!opened) android.widget.Toast.makeText(context, "Session link unavailable",
+                                    android.widget.Toast.LENGTH_SHORT).show()
+                            }) { Text("Open session", color = ACCENT) }
                         }
                         if (BuildConfig.DEBUG) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

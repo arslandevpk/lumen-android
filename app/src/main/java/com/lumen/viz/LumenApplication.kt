@@ -16,6 +16,7 @@ class LumenApplication : Application() {
             host = POSTHOG_HOST
         )
         PostHogAndroid.setup(this, config)
+        com.lumen.viz.diagnostics.LumenCapture.start(this)
     }
 
     private companion object {

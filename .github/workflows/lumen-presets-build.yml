@@ -63,9 +63,12 @@ jobs:
           cache-read-only: false
 
       - name: Run unit tests and assemble ARM64 debug APK
+        env:
+          BITDRIFT_SDK_KEY: ${{ secrets.BITDRIFT_SDK_KEY }}
         shell: bash
         run: |
           set -euo pipefail
+          test -n "$BITDRIFT_SDK_KEY" || { echo "Missing BITDRIFT_SDK_KEY"; exit 1; }
           gradle --no-daemon --stacktrace \
             -PlumenAbi=arm64-v8a \
             :app:testDebugUnitTest \
@@ -81,7 +84,7 @@ jobs:
           package_id="$("$build_tools/aapt" dump badging "$apk" | awk -F"'" '/^package: name=/{print $2}')"
           test "$package_id" = "com.lumen.viz"
           entries="$(unzip -Z1 "$apk")"
-          for lib in liblumen_milkdrop.so liblumen_mic.so liblumen_vulkan.so liboboe.so; do
+          for lib in liblumen_milkdrop.so liblumen_mic.so liblumen_vulkan.so libcapture.so liboboe.so; do
             grep -Fx "lib/arm64-v8a/$lib" <<<"$entries"
           done
           for shader in \

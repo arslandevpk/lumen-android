@@ -1,5 +1,6 @@
 package com.lumen.viz.ui
 
+import com.lumen.viz.diagnostics.LumenCapture
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -157,6 +158,11 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
 
     fun loaded(id: String, failed: Boolean) {
         if (id != current.id) return
+        LumenCapture.event("milk_load", mapOf(
+            "origin" to if (current.file == null) "bundled" else "imported",
+            "status" to if (failed) "failed" else "loaded",
+            "texture_refs" to current.textures.isNotBlank().toString()
+        ), failure = failed)
         val item = current.copy(failed = failed,
             played = if (failed) current.played else System.currentTimeMillis())
         prefs.edit().putBoolean("bad."+id,failed).putLong("time."+id,item.played).apply()
@@ -312,8 +318,18 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
                 entries = entries + added
                 if (added.isNotEmpty()) { filter = "Imported"; settings() }
                 report = (listOf(added.size.toString()+" imported · $duplicate duplicates · $rejected skipped") + errors).joinToString("\n")
-            } catch (e: Exception) { report = e.message ?: "Import failed" }
-            finally { busy = false }
+            } catch (e: Exception) {
+                rejected++
+                report = e.message ?: "Import failed"
+            } finally {
+                busy = false
+                LumenCapture.event("milk_import", mapOf(
+                    "picker" to if (tree == null) "files" else "folder",
+                    "added" to added.size.toString(), "duplicates" to duplicate.toString(),
+                    "rejected" to rejected.toString(),
+                    "texture_warnings" to added.count { it.textures.isNotBlank() }.toString()
+                ), warning = rejected > 0)
+            }
         }
     }
 
