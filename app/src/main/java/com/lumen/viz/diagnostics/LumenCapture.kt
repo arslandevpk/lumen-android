@@ -5,6 +5,7 @@ import android.util.Log
 import com.lumen.viz.BuildConfig
 import io.bitdrift.capture.Capture.Logger
 import io.bitdrift.capture.Configuration
+import io.bitdrift.capture.replay.SessionReplayConfiguration
 import io.bitdrift.capture.providers.session.SessionStrategy
 
 /** Only pass fixed labels and aggregate numbers. Never pass exception messages or user input. */
@@ -20,7 +21,7 @@ internal object LumenCapture {
                 apiKey = BuildConfig.BITDRIFT_SDK_KEY,
                 sessionStrategy = SessionStrategy.Fixed(),
                 initialFields = mapOf("lumen_build" to BuildConfig.GIT_SHA.take(12)),
-                configuration = Configuration(sessionReplayConfiguration = null),
+                configuration = Configuration(sessionReplayConfiguration = SessionReplayConfiguration()),
                 context = app,
             )
             started = Logger.sessionUrl != null
