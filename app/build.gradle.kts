@@ -100,6 +100,7 @@ android {
 dependencies {
     implementation("com.posthog:posthog-android:4.+")
     implementation("io.bitdrift:capture:0.53.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.1") // Logger.start exposes HttpUrl
     implementation("sh.measure:measure-android:0.24.1")
     implementation("com.google.oboe:oboe:1.10.0")
     implementation("org.apache.commons:commons-compress:1.28.0")
