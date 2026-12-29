@@ -18,11 +18,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal val presetCategories = listOf("All", "Lumen", "Milk", "Vulkan", "Imported", "Favourites", "Recents")
+
 internal data class Entry(
     val id: String, val name: String, val mode: VizMode, val file: File? = null,
     val added: Long = 0, val textures: String = "", val author: String = "", val favourite: Boolean = false,
     val played: Long = 0, val failed: Boolean = false, val groups: Set<String> = emptySet()
 ) {
+    val category get() = when {
+        file != null -> "Imported"
+        mode == VizMode.REFLECTIONS -> "Milk"
+        mode.usesVulkanRenderer -> "Vulkan"
+        else -> "Lumen"
+    }
+
     val engine get() = when {
         mode == VizMode.REFLECTIONS -> "MilkDrop"
         mode.usesVulkanRenderer -> "Vulkan"
@@ -49,7 +58,12 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
     var open by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var report by mutableStateOf("")
-    var filter by mutableStateOf(prefs.getString("filter","All") ?: "All")
+    var filter by mutableStateOf(when (val saved = prefs.getString("filter", "All").orEmpty()) {
+        "Velo" -> "Lumen"
+        "MilkDrop" -> "Milk"
+        "Recent" -> "Recents"
+        else -> if (saved in presetCategories || saved.startsWith("#")) saved else "All"
+    })
     var sort by mutableStateOf(prefs.getString("sort","Name") ?: "Name")
     var shuffle by mutableStateOf(prefs.getBoolean("shuffle",false))
     private val intervals = listOf(0, 5, 15, 20, 30, 40, 60)
@@ -156,20 +170,18 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
         }
     }
 
+    fun matches(item: Entry, category: String): Boolean = when (category) {
+        "All" -> true
+        "Favourites" -> item.favourite
+        "Recents" -> item.played > 0
+        else -> if (category.startsWith("#")) category.drop(1) in item.groups
+                else item.category == category
+    }
+
     fun list(): List<Entry> {
-        val subset = entries.filter {
-            when(filter) {
-                "All" -> true
-                "Lumen", "Velo", "Vulkan", "MilkDrop" -> it.engine == filter
-                "Built-in" -> it.file == null
-                "Imported" -> it.file != null
-                "Favourites" -> it.favourite
-                "Recent" -> it.played > 0
-                else -> filter.drop(1) in it.groups
-            }
-        }
+        val subset = entries.filter { matches(it, filter) }
         return when {
-            filter == "Recent" -> subset.sortedByDescending { it.played }
+            filter == "Recents" -> subset.sortedByDescending { it.played }
             sort == "Newest" -> subset.sortedByDescending { it.added }
             sort == "Author" -> subset.sortedWith(compareBy<Entry> { it.author.isBlank() }.thenBy { it.author.lowercase() }.thenBy { it.name.lowercase() })
             else -> subset.sortedBy { it.name.lowercase() }

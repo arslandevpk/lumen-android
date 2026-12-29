@@ -99,7 +99,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
     var text by remember { mutableStateOf("") }
     val groups = remember(lib.entries) { lib.entries.flatMap { it.groups }.distinct().sorted() }
     val results = remember(lib.entries, lib.filter, lib.sort, query) {
-        lib.list().filter { it.name.contains(query.trim(),true) || it.author.contains(query.trim(),true) || it.engine.contains(query.trim(),true) }
+        lib.list().filter { it.name.contains(query.trim(),true) || it.author.contains(query.trim(),true) || it.category.contains(query.trim(),true) }
     }
     val selectedItems = lib.entries.filter { it.id in selected }
     fun toggle(id: String) { selected = if (id in selected) selected-id else selected+id }
@@ -138,7 +138,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
             leadingIcon = { Icon(Icons.Default.Search,null) },
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Clear,"Clear") } })
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (label in listOf("All","Imported","Favourites","Recent","Built-in")) {
+            for (label in presetCategories) {
                 FilterChip(lib.filter == label,{ choose(label) },{ Text(label) })
             }
         }
@@ -149,16 +149,17 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                     Icon(Icons.Default.Folder,null,tint = mint,modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(when(lib.filter) {
-                        "All","Built-in","Imported","Favourites","Recent" -> "Categories"
+                        in presetCategories -> "Categories"
                         else -> lib.filter.removePrefix("#")
                     },Modifier.weight(1f,false),color = mint,maxLines = 1,overflow = TextOverflow.Ellipsis)
                     Icon(Icons.Default.ArrowDropDown,"Browse categories", tint = mint)
                 }
                 DropdownMenu(expanded = popup == "category", onDismissRequest = { popup = "" }) {
-                    Text("ENGINES",Modifier.padding(16.dp),color = ash,fontSize = 11.sp)
-                    for (engine in listOf("MilkDrop","Vulkan","Velo","Lumen")) {
-                        DropdownMenuItem(text = { Text(engine+"   "+lib.entries.count { it.engine == engine }) },
-                            onClick = { choose(engine) })
+                    for (category in presetCategories) {
+                        DropdownMenuItem(
+                            text = { Text(category) },
+                            trailingIcon = { Text(lib.entries.count { lib.matches(it, category) }.toString()) },
+                            onClick = { choose(category) })
                     }
                     HorizontalDivider()
                     Text("COLLECTIONS",Modifier.padding(16.dp),color = ash,fontSize = 11.sp)
@@ -168,7 +169,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
             }
             Text(results.size.toString(),color = ash)
             Box {
-                IconButton(onClick = { popup = "sort" },enabled = lib.filter != "Recent") {
+                IconButton(onClick = { popup = "sort" },enabled = lib.filter != "Recents") {
                     Icon(Icons.Default.Sort,"Sort",tint = ash)
                 }
                 DropdownMenu(expanded = popup == "sort",onDismissRequest = { popup = "" }) {
@@ -202,7 +203,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                     else Icon(modeIcon(item.mode),null,Modifier.padding(12.dp),tint = if (active) mint else ash)
                     Column(Modifier.weight(1f)) {
                         Text(item.name,color = if (active) mint else Color.White, maxLines = 2,overflow = TextOverflow.Ellipsis)
-                        Text(item.engine + (if (item.file != null) " · Imported" else "") +
+                        Text(item.category +
                             (if (active) " · Playing" else ""),color = ash,fontSize = 12.sp)
                         if (item.author.isNotBlank() && !item.name.startsWith(item.author)) Text(item.author,color = ash,fontSize = 12.sp)
                         if (item.failed || item.textures.isNotBlank()) Text(
