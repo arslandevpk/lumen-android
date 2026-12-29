@@ -104,10 +104,12 @@ class AudioEngine(private val context: Context) {
     private val latestRight = FloatArray(MAX_FFT)
     private var latestSampleCount = 0
     private var pcmSink: com.lumen.viz.ui.VulkanAudioSink? = null
+    private val fileClock = SnapshotClock()
     private var monoScratch = FloatArray(0)
 
     fun setVulkanSink(sink: com.lumen.viz.ui.VulkanAudioSink?) = synchronized(lock) {
         pcmSink?.clear()
+        fileClock.reset()
         pcmSink = sink
         sink?.requestReset()
     }
@@ -230,6 +232,7 @@ class AudioEngine(private val context: Context) {
             latestLeft.fill(0f)
             latestRight.fill(0f)
             latestSampleCount = 0
+            fileClock.reset()
             pcmSink?.requestReset()
             latestSampleStartId = sampleCounter.get()
             latestSampleEndId = latestSampleStartId
@@ -259,6 +262,7 @@ class AudioEngine(private val context: Context) {
         try {
             if (p.isPlaying) {
                 p.pause()
+                resetFileAudio()
             } else {
                 if (p.duration > 0 && p.currentPosition >= p.duration - 50) p.seekTo(0)
                 p.start()
@@ -266,8 +270,15 @@ class AudioEngine(private val context: Context) {
         } catch (_: Exception) {}
     }
 
+    private fun resetFileAudio() = synchronized(lock) {
+        fileClock.reset()
+        pcmSink?.requestReset()
+        audioFeatures.reset()
+    }
+
     fun seekRatio(r: Float) {
         val p = player ?: return
+        resetFileAudio()
         try { p.seekTo((r.coerceIn(0f, 1f) * p.duration).toInt()) } catch (_: Exception) {}
     }
 
@@ -440,7 +451,7 @@ class AudioEngine(private val context: Context) {
             }
             frame
         }
-        AudioSource.FILE -> if (isPlaying()) fileFrame(sens, milkdrop) else synthFrame(nowMs, sens)
+        AudioSource.FILE -> if (isPlaying()) fileFrame(sens, milkdrop) else silentFrame()
     }
 
     private fun synthFrame(nowMs: Long, sens: Float) =
@@ -672,7 +683,8 @@ class AudioEngine(private val context: Context) {
             var warned = false
             while (running && thread === Thread.currentThread()) {
                 val n = fftSize
-                val r = rec.read(buf, 0, n * ch)
+                // Keep audio delivery independent of the chosen FFT resolution.
+                val r = rec.read(buf, 0, min(n, 256) * ch)
                 if (!running || thread !== Thread.currentThread()) break
                 readCalls++
                 if (r < 0) {
@@ -695,7 +707,10 @@ class AudioEngine(private val context: Context) {
                         if (!running || thread !== Thread.currentThread() || n != fftSize) return@synchronized
                         val count = min(frames, n)
                         val endId = sampleCounter.addAndGet(frames.toLong())
-                        latestSampleStartId = endId - frames
+                        val retained = min(latestSampleCount, n - count)
+                        latestLeft.copyInto(latestLeft, 0, latestSampleCount - retained, latestSampleCount)
+                        latestRight.copyInto(latestRight, 0, latestSampleCount - retained, latestSampleCount)
+                        latestSampleStartId = endId - count - retained
                         latestSampleEndId = endId
                         latestSampleCaptureNs = System.nanoTime()
                         acceptedRead = true
@@ -704,12 +719,12 @@ class AudioEngine(private val context: Context) {
                             val right = if (ch > 1) buf[i * ch + 1].toInt() else left
                             val leftFloat = left / 32768f
                             val rightFloat = right / 32768f
-                            latestLeft[i] = leftFloat
-                            latestRight[i] = rightFloat
+                            latestLeft[retained + i] = leftFloat
+                            latestRight[retained + i] = rightFloat
                             peak = max(peak, max(abs(left), abs(right)))
                         }
-                        latestSampleCount = count
-                        publishFresh(0, count, captureRate)
+                        latestSampleCount = retained + count
+                        publishFresh(retained, count, captureRate)
                     }
                     if (collectMetrics && acceptedRead && frames > 0) {
                         val endId = sampleCounter.get()
@@ -775,9 +790,11 @@ class AudioEngine(private val context: Context) {
         val p = player ?: return
         try {
             viz?.release()
+            viz = null
+            resetFileAudio()
             val range = Visualizer.getCaptureSizeRange()
             viz = Visualizer(p.audioSessionId).apply {
-                captureSize = fftSize.coerceIn(range[0], range[1])
+                captureSize = min(MAX_FFT, range[1]).coerceAtLeast(range[0])
                 setEnabled(true)
             }
         } catch (e: Exception) {
@@ -787,8 +804,10 @@ class AudioEngine(private val context: Context) {
 
     // ---- frame helpers ------------------------------------------------------
 
+    private fun silentFrame() = Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
+
     private fun fileFrame(sens: Float, milkdrop: Boolean): Frame {
-        val effect = viz ?: return synthFrame(System.currentTimeMillis(), sens)
+        val effect = viz ?: return silentFrame()
         if (effect.getWaveForm(fileWave) != Visualizer.SUCCESS) {
             return Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
         }
@@ -796,6 +815,13 @@ class AudioEngine(private val context: Context) {
             ((fileWave[i].toInt() and 0xFF) - 128) / 128f
         }
         val captureNow = System.nanoTime()
+        val rate = effect.samplingRate / 1000
+        synchronized(lock) {
+            pcmSink?.let { sink ->
+                val fresh = fileClock.count(captureNow, rate, samples.size)
+                if (fresh > 0) sink.submitPcm(samples, samples.size - fresh, fresh, rate)
+            }
+        }
         val sampleEndId = visualizerSampleCounter.addAndGet(samples.size.toLong())
         val sampleStartId = sampleEndId - samples.size
         if (DiagnosticsSession.isActive() && captureNow - lastFileFrameDiagNs >= 100_000_000L) {
@@ -866,7 +892,7 @@ class AudioEngine(private val context: Context) {
         val rightWave = rightWindow?.let(::sampleWave)
         val peak = max(leftWave.maxOf { abs(it) }, rightWave?.maxOf { abs(it) } ?: 0f)
         // Use one gain for both traces so stereo balance is preserved.
-        val gain = if (peak > CAPTURE_SIGNAL_THRESHOLD) 0.5f / peak else 0f
+        val gain = AudioResponse.waveGain(peak, sensitivity)
         return Frame(
             audioFeatures.bands(magnitudes, sampleRate / fftLength, sensitivity, elapsedMs),
             centerWave(leftWave, gain),
@@ -891,7 +917,7 @@ class AudioEngine(private val context: Context) {
         FloatArray(WAVE) { i -> samples[i * (samples.size - 1) / (WAVE - 1)] }
 
     private fun centerWave(samples: FloatArray, gain: Float): FloatArray {
-        for (i in samples.indices) samples[i] = 0.5f + samples[i] * gain
+        for (i in samples.indices) samples[i] = (0.5f + samples[i] * gain).coerceIn(0f, 1f)
         return samples
     }
 }

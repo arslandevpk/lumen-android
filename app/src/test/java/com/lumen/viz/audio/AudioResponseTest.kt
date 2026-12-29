@@ -31,4 +31,24 @@ class AudioResponseTest {
             assertEquals((1f - exp(-100f / 12f)) * exp(-200f / 68f), value, 0.00001f)
         }
     }
+
+    @Test fun waveformRespondsToSensitivityAndSignal() {
+        for (peak in listOf(.003f, .05f, .25f)) {
+            val levels = (0..24).map { AudioResponse.waveGain(peak, AudioResponse.gain(it.toFloat())) * peak }
+            assertTrue(levels.zipWithNext().all { (a,b) -> a < b })
+        }
+        assertEquals(0f, AudioResponse.waveGain(0f, 2f), 0f)
+    }
+
+    @Test fun snapshotTailTracksElapsedTime() {
+        for (rate in listOf(44100, 48000)) for (hz in listOf(60,90,120)) {
+            val clock = SnapshotClock()
+            val start = 1000000000L
+            clock.count(start,rate,1024)
+            assertEquals(0, clock.count(start,rate,1024))
+            val total = (1..hz).sumOf { clock.count(start + it * 1000000000L / hz,rate,1024) }
+            assertEquals(rate,total)
+            assertEquals(512,clock.count(start * 3,rate,512))
+        }
+    }
 }
