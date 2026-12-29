@@ -52,7 +52,15 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
     var filter by mutableStateOf(prefs.getString("filter","All") ?: "All")
     var sort by mutableStateOf(prefs.getString("sort","Name") ?: "Name")
     var shuffle by mutableStateOf(prefs.getBoolean("shuffle",false))
-    var seconds by mutableIntStateOf(prefs.getInt("seconds",0))
+    private val intervals = listOf(0, 5, 15, 20, 30, 40, 60)
+    var seconds by mutableIntStateOf(prefs.getInt("seconds", 0).takeIf { it in intervals } ?: 0)
+        private set
+
+    fun cycleTimer() {
+        seconds = intervals[(intervals.indexOf(seconds) + 1) % intervals.size]
+        settings()
+    }
+
     var ready by mutableStateOf(false)
 
     init {

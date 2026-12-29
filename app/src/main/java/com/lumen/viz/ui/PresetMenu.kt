@@ -244,30 +244,41 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                     onClick = { edit = "Delete" }) { Text("Delete imports",color = Color(0xFFFF9589)) }
             }
         } else {
-            Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { lib.shuffle = !lib.shuffle; lib.settings() }) {
-                    Icon(Icons.Default.Shuffle,if (lib.shuffle) "Disable shuffle" else "Enable shuffle",
-                        tint = if (lib.shuffle) mint else ash)
+            var flash by remember { mutableStateOf<Int?>(null) }
+            LaunchedEffect(flash) {
+                if (flash != null) {
+                    delay(950)
+                    flash = null
                 }
-                Box {
-                    TextButton(onClick = { popup = "timer" }) {
-                        Text(if (lib.seconds == 0) "Auto off" else "Every "+lib.seconds+"s")
+            }
+            val timerLabel = if (lib.seconds == 0) "Off" else "${lib.seconds}s"
+            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                IconToggleButton(
+                    checked = lib.shuffle,
+                    onCheckedChange = { lib.shuffle = it; lib.settings() },
+                    modifier = Modifier.align(Alignment.CenterStart)
+                ) {
+                    Icon(Icons.Default.Shuffle, "Shuffle", tint = if (lib.shuffle) mint else ash)
+                }
+                Box(Modifier.align(Alignment.Center)) {
+                    IconButton(onClick = {
+                        lib.cycleTimer()
+                        flash = lib.seconds
+                    }) {
+                        Icon(Icons.Default.Timer, "Preset timer, $timerLabel. Tap to cycle",
+                            tint = if (lib.seconds > 0) mint else ash)
                     }
-                    DropdownMenu(expanded = popup == "timer",onDismissRequest = { popup = "" }) {
-                        for (n in listOf(0,10,20,30,60,120,300)) DropdownMenuItem(
-                            text = { Text(if (n == 0) "Auto off" else "Every $n seconds") },
-                            onClick = { lib.seconds = n; lib.settings(); popup = "" })
+                    if (flash != null) {
+                        Text(timerLabel, Modifier.align(Alignment.CenterStart).offset(x = (-27).dp),
+                            fontSize = 12.sp, color = if (lib.seconds > 0) mint else ash)
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Button(enabled = results.any { !it.failed }, onClick = {
+                Button(modifier = Modifier.align(Alignment.CenterEnd), enabled = results.any { !it.failed }, onClick = {
                     val playable = results.filterNot { it.failed }
                     lib.select(if (lib.shuffle) playable.random() else playable.first())
                     close()
                 }) { Text("Play",maxLines = 1) }
             }
-            Text("Rotation · "+lib.filter.removePrefix("#"),Modifier.padding(start = 12.dp,bottom = 10.dp),
-                fontSize = 12.sp, color = ash,maxLines = 1,overflow = TextOverflow.Ellipsis)
         }
     }
 
