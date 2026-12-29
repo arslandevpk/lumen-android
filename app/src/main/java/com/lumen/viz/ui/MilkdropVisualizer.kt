@@ -30,11 +30,11 @@ private const val MILKDROP_FPS = 120f
 private const val MILKDROP_FRAME_NS = 1_000_000_000L / 120
 
 @Composable
-internal fun MilkdropVisualizer(audio: MilkdropAudio?, modifier: Modifier) {
+internal fun MilkdropVisualizer(audio: MilkdropAudio?, modifier: Modifier, imported: File?, onLoaded: (Boolean) -> Unit) {
     var failed by remember { mutableStateOf(false) }
     Box(modifier, contentAlignment = Alignment.Center) {
         AndroidView(
-            factory = { context -> MilkdropView(context) { failed = it } },
+            factory = { context -> MilkdropView(context, imported) { failed = it; onLoaded(it) } },
             modifier = Modifier.fillMaxSize(),
             update = { it.submit(audio) },
         )
@@ -42,15 +42,16 @@ internal fun MilkdropVisualizer(audio: MilkdropAudio?, modifier: Modifier) {
     }
 }
 
-private class MilkdropView(context: Context, private val onFailure: (Boolean) -> Unit) : GLSurfaceView(context), DefaultLifecycleObserver {
+private class MilkdropView(context: Context, imported: File?, private val onFailure: (Boolean) -> Unit) : GLSurfaceView(context), DefaultLifecycleObserver {
+    private val presetTag = if (imported == null) "REFLECTIONS" else "IMPORTED_MILK"
     private val pendingAudio = AtomicReference<MilkdropAudio?>(null)
     private val renderer = MilkdropRenderer()
     private var owner: LifecycleOwner? = null
     private var nextFrameNs = 0L
 
     init {
-        val preset = File(context.cacheDir, "reflections-on-black-tiles.milk")
-        context.assets.open(preset.name).use { input ->
+        val preset = imported ?: File(context.cacheDir, "reflections-on-black-tiles.milk")
+        if (imported == null) context.assets.open(preset.name).use { input ->
             preset.outputStream().use { output -> input.copyTo(output) }
         }
         renderer.presetPath = preset.absolutePath
@@ -128,13 +129,13 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
             val failed = handle == 0L
             if (DiagnosticsSession.isActive()) {
                 DiagnosticsSession.event("renderer_initialized", mapOf(
-                    "preset" to "REFLECTIONS",
+                    "preset" to presetTag,
                     "renderer" to "native-projectm-opengl",
                     "initialized" to (!failed).toString(),
                     "backend" to "OpenGL ES 3",
                 ))
             }
-            post { onFailure(failed) }
+            post { if (isAttachedToWindow) onFailure(failed) }
             rendered = false
             lastAudio = null
             lastAudioTime = 0L
@@ -145,7 +146,7 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
             this.height = height
             if (DiagnosticsSession.isActive()) {
                 DiagnosticsSession.event("renderer_surface_changed", mapOf(
-                    "preset" to "REFLECTIONS", "widthPx" to width.toString(), "heightPx" to height.toString(),
+                    "preset" to presetTag, "widthPx" to width.toString(), "heightPx" to height.toString(),
                 ))
             }
             if (handle != 0L) MilkdropNative.resize(handle, width, height)
@@ -184,7 +185,7 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
                     "${audio?.analysisFrameId ?: 0}:${audio?.sampleStartId ?: 0}-${audio?.sampleEndId ?: 0}",
                 "captureSource" to (audio?.sourceName ?: "unavailable"),
                 "sourceImplementation" to (audio?.implementation ?: "unavailable"),
-                "preset" to "REFLECTIONS",
+                "preset" to presetTag,
                 "renderer" to "native-projectm-opengl",
                 "consumptionClass" to "unverified",
                 "directPcmSamplesReadByPreset" to "unverified",
@@ -215,7 +216,7 @@ private class MilkdropView(context: Context, private val onFailure: (Boolean) ->
             ))
             if (diagnosticsActive) {
                 DiagnosticsSession.recordRender(
-                    audio?.analysisFrameId ?: 0, "REFLECTIONS", "native-projectm-opengl",
+                    audio?.analysisFrameId ?: 0, presetTag, "native-projectm-opengl",
                     renderStartNs, System.nanoTime() - renderStartNs, width, height,
                     audio?.intensity ?: 0f, renderedFrames,
                 )

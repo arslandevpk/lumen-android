@@ -1,0 +1,323 @@
+package com.lumen.viz.ui
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.compose.runtime.*
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.lumen.viz.model.VizMode
+import com.lumen.viz.diagnostics.DiagnosticsSession
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal data class Entry(
+    val id: String, val name: String, val mode: VizMode, val file: File? = null,
+    val added: Long = 0, val textures: String = "", val author: String = "", val favourite: Boolean = false,
+    val played: Long = 0, val failed: Boolean = false, val groups: Set<String> = emptySet()
+) {
+    val engine get() = when {
+        mode == VizMode.REFLECTIONS -> "MilkDrop"
+        mode.usesVulkanRenderer -> "Vulkan"
+        mode.usesVeloRenderer -> "Velo"
+        else -> "Lumen"
+    }
+}
+
+internal class PresetLibrary(private val app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("preset-library", 0)
+    private val dir = File(app.filesDir, "milk")
+    private val stock = VizMode.entries.map { Entry(it.name, it.label, it) }
+    private fun metadata(item: Entry) = item.copy(
+        favourite = prefs.getBoolean("fav."+item.id, false),
+        played = prefs.getLong("time."+item.id, 0),
+        failed = prefs.getBoolean("bad."+item.id, false),
+        groups = prefs.getStringSet("groups."+item.id, emptySet()).orEmpty()
+    )
+    var entries by mutableStateOf(stock.map(::metadata))
+        private set
+    var current by mutableStateOf(entries.first { it.mode == VizMode.BARS })
+        private set
+    private var good = current
+    var open by mutableStateOf(false)
+    var busy by mutableStateOf(false)
+    var report by mutableStateOf("")
+    var filter by mutableStateOf(prefs.getString("filter","All") ?: "All")
+    var sort by mutableStateOf(prefs.getString("sort","Name") ?: "Name")
+    var shuffle by mutableStateOf(prefs.getBoolean("shuffle",false))
+    var seconds by mutableIntStateOf(prefs.getInt("seconds",0))
+    var ready by mutableStateOf(false)
+
+    init {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                dir.mkdirs()
+                dir.listFiles().orEmpty().filter { it.name.matches(Regex("[a-f0-9]{64}[.]milk")) }.map { f ->
+                    val id = f.nameWithoutExtension
+                    metadata(Entry(id, prefs.getString("name."+id,null) ?: "Recovered preset",
+                        VizMode.REFLECTIONS, f, f.lastModified(), prefs.getString("tex."+id,"").orEmpty(),
+                        prefs.getString("author."+id,"").orEmpty()))
+                }
+            }
+            entries = entries + saved
+            // A manually selected import must load successfully before being remembered.
+            val previous = entries.find { it.id == prefs.getString("last",null) && !it.failed }
+            if (previous != null) {
+                current = previous
+                if (previous.file == null && previous.mode != VizMode.REFLECTIONS) good = previous
+                else prefs.edit().remove("last").apply()
+            }
+            ready = true
+        }
+    }
+
+    fun settings() {
+        prefs.edit().putString("filter",filter).putString("sort",sort)
+            .putBoolean("shuffle",shuffle).putInt("seconds",seconds).apply()
+    }
+
+    private fun replace(e: Entry) {
+        entries = entries.map { if (it.id == e.id) e else it }
+        if (current.id == e.id) current = e
+        if (good.id == e.id) good = e
+    }
+
+    fun favourite(e: Entry) {
+        prefs.edit().putBoolean("fav."+e.id,!e.favourite).apply()
+        replace(e.copy(favourite = !e.favourite))
+    }
+
+    fun rename(e: Entry, name: String) {
+        if (e.file == null || name.isBlank()) return
+        prefs.edit().putString("name."+e.id,name.trim()).apply()
+        replace(e.copy(name = name.trim()))
+    }
+
+    fun group(ids: Set<String>, title: String, remove: Boolean = false) {
+        val editor = prefs.edit()
+        fun update(e: Entry): Entry {
+            if (e.id !in ids) return e
+            val groups = if (remove) e.groups - title else e.groups + title
+            editor.putStringSet("groups."+e.id,groups)
+            return e.copy(groups = groups)
+        }
+        entries = entries.map(::update)
+        current = entries.first { it.id == current.id }
+        good = entries.first { it.id == good.id }
+        editor.apply()
+        resetEmptyGroup()
+    }
+
+    private fun resetEmptyGroup() {
+        if (filter.startsWith("#") && entries.none { filter.drop(1) in it.groups }) {
+            filter = "All"
+            settings()
+        }
+    }
+
+    fun select(e: Entry) {
+        if (e.id != current.id) {
+            current = e
+            DiagnosticsSession.event("preset_changed", mapOf(
+                "preset" to if (e.file == null) e.mode.name else "IMPORTED_MILK",
+                "renderer" to e.engine))
+        }
+        if (e.file == null && e.mode != VizMode.REFLECTIONS) loaded(e.id, false)
+
+    }
+
+    fun loaded(id: String, failed: Boolean) {
+        if (id != current.id) return
+        val item = current.copy(failed = failed,
+            played = if (failed) current.played else System.currentTimeMillis())
+        prefs.edit().putBoolean("bad."+id,failed).putLong("time."+id,item.played).apply()
+        replace(item)
+        if (failed) {
+            toast("Couldn’t load "+item.name+". Skipped in rotation.")
+            current = if (good.id == id) entries.first { it.mode == VizMode.BARS } else good
+        } else {
+            good = item
+            prefs.edit().putString("last",id).apply()
+        }
+    }
+
+    fun list(): List<Entry> {
+        val subset = entries.filter {
+            when(filter) {
+                "All" -> true
+                "Lumen", "Velo", "Vulkan", "MilkDrop" -> it.engine == filter
+                "Built-in" -> it.file == null
+                "Imported" -> it.file != null
+                "Favourites" -> it.favourite
+                "Recent" -> it.played > 0
+                else -> filter.drop(1) in it.groups
+            }
+        }
+        return when {
+            filter == "Recent" -> subset.sortedByDescending { it.played }
+            sort == "Newest" -> subset.sortedByDescending { it.added }
+            sort == "Author" -> subset.sortedWith(compareBy<Entry> { it.author.isBlank() }.thenBy { it.author.lowercase() }.thenBy { it.name.lowercase() })
+            else -> subset.sortedBy { it.name.lowercase() }
+        }
+    }
+
+    private val back = kotlin.collections.ArrayDeque<String>()
+    fun step(delta: Int, automatic: Boolean = false) {
+        val queue = list().filterNot { it.failed }
+        val index = queue.indexOfFirst { it.id == current.id }
+        val choices = queue.filterNot { it.id == current.id }
+        if (choices.isEmpty()) {
+            if (!automatic) toast("No other playable presets in "+filter)
+            return
+        }
+        val target = when {
+            shuffle && delta < 0 -> back.removeLastOrNull()?.let { id -> choices.find { it.id == id } } ?: choices.random()
+            shuffle -> choices.random()
+            index < 0 -> if (delta > 0) queue.first() else queue.last()
+            else -> queue[(index+delta+queue.size)%queue.size]
+        }
+        if (shuffle && delta > 0) {
+            if (back.size >= 100) back.removeFirst()
+            back.addLast(current.id)
+        }
+        select(target)
+    }
+
+    private fun toast(msg: String) = Toast.makeText(app,msg,Toast.LENGTH_SHORT).show()
+    private val resolver get() = app.contentResolver
+
+    private fun folder(root: Uri): List<Uri> {
+        val result = mutableListOf<Uri>()
+        val todo = ArrayDeque<String>()
+        val seen = mutableSetOf<String>()
+        todo.add(DocumentsContract.getTreeDocumentId(root))
+        var count = 0
+        while (todo.isNotEmpty()) {
+            val parent = todo.removeFirst()
+            if (!seen.add(parent)) continue
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(root,parent)
+            resolver.query(children,arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE,
+                Document.COLUMN_DISPLAY_NAME),null,null,null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    require(++count <= 20000) { "Folder too large" }
+                    val id = cursor.getString(0)
+                    if (cursor.getString(1) == Document.MIME_TYPE_DIR) todo.add(id)
+                    else if (cursor.getString(2).orEmpty().endsWith(".milk",true)) {
+                        result.add(DocumentsContract.buildDocumentUriUsingTree(root,id))
+                        require(result.size <= 1000) { "Select up to 1,000 presets per import" }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    fun importFiles(files: List<Uri>, tree: Uri? = null) {
+        if (busy || !ready || (files.isEmpty() && tree == null)) return
+        busy = true
+        report = ""
+        viewModelScope.launch {
+            val added = mutableListOf<Entry>()
+            var duplicate = 0
+            var rejected = 0
+            val errors = mutableListOf<String>()
+            try {
+                withContext(Dispatchers.IO) {
+                    val bundled = app.assets.open("reflections-on-black-tiles.milk").use { MilkImport.id(it.readBytes()) }
+                    val uris = tree?.let(::folder) ?: files
+                    require(uris.size <= 1000) { "Select up to 1,000 presets per import" }
+                    for (uri in uris) {
+                        var name = "File"
+                        try {
+                            require(uri.scheme == "content")
+                            name = resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)
+                                ?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty()
+                            require(name.endsWith(".milk",true)) { "Choose .milk files" }
+                            val bytes = requireNotNull(resolver.openInputStream(uri)).use(MilkImport::read)
+                            val tex = MilkImport.inspect(bytes)
+                            val id = MilkImport.id(bytes)
+                            val dest = File(dir,"$id.milk")
+                            if (dest.exists() || id == bundled) { duplicate++; continue }
+                            val title = name.dropLast(5).trim().take(150).ifBlank { "Untitled" }
+                            val temp = File.createTempFile("new",".tmp",dir)
+                            try {
+                                temp.writeBytes(bytes)
+                                check(temp.renameTo(dest))
+                            } finally { temp.delete() }
+                            val author = title.substringBefore(" - ", "").trim()
+                            prefs.edit().putString("name."+id,title).putString("tex."+id,tex)
+                                .putString("author."+id,author).apply()
+                            added.add(Entry(id,title,VizMode.REFLECTIONS,dest,dest.lastModified(),tex,author))
+                        } catch (e: Exception) {
+                            rejected++
+                            if (errors.size < 3) errors.add(name.take(50)+" · "+(if (e is IllegalArgumentException) e.message else "Unable to read or save"))
+                        }
+                    }
+                }
+                entries = entries + added
+                if (added.isNotEmpty()) { filter = "Imported"; settings() }
+                report = (listOf(added.size.toString()+" imported · $duplicate duplicates · $rejected skipped") + errors).joinToString("\n")
+            } catch (e: Exception) { report = e.message ?: "Import failed" }
+            finally { busy = false }
+        }
+    }
+
+    fun delete(ids: Set<String>) {
+        if (busy) return
+        val targets = entries.filter { it.id in ids && it.file != null }
+        if (current in targets) select(entries.first { it.mode == VizMode.BARS })
+        else if (good in targets) good = entries.first { it.mode == VizMode.BARS }
+        busy = true
+        viewModelScope.launch {
+            try {
+                val removed = withContext(Dispatchers.IO) {
+                    targets.filter { it.file!!.delete() }.map { it.id }.toSet()
+                }
+                val edit = prefs.edit()
+                for (id in removed) for (key in listOf("name","tex","author","groups","bad","time","fav"))
+                    edit.remove("$key.$id")
+                edit.apply()
+                entries = entries.filterNot { it.id in removed }
+                resetEmptyGroup()
+                report = removed.size.toString()+" deleted · "+(targets.size-removed.size)+" failed"
+            } finally { busy = false }
+        }
+    }
+
+    fun export(item: Entry, uri: Uri? = null) {
+        if (item.mode != VizMode.REFLECTIONS) return
+        viewModelScope.launch {
+            try {
+                val share = withContext(Dispatchers.IO) {
+                    val input = item.file?.inputStream() ?: app.assets.open("reflections-on-black-tiles.milk")
+                    input.use { src ->
+                        if (uri != null) {
+                            requireNotNull(resolver.openOutputStream(uri,"wt")).use { src.copyTo(it) }
+                            null
+                        } else {
+                            val folder = File(app.cacheDir,"shared-presets/"+item.id)
+                            folder.mkdirs()
+                            val safe = item.name.replace(Regex("""[^\p{L}\p{N} ._-]"""),"_").take(55)
+                            val out = File(folder,"$safe.milk")
+                            out.outputStream().use { src.copyTo(it) }
+                            FileProvider.getUriForFile(app,app.packageName+".fileprovider",out)
+                        }
+                    }
+                }
+                if (share == null) toast("Preset exported")
+                else {
+                    val intent = Intent(Intent.ACTION_SEND).setType("application/octet-stream")
+                        .putExtra(Intent.EXTRA_STREAM,share).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    app.startActivity(Intent.createChooser(intent,"Share preset").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            } catch (_: Exception) { toast("Couldn’t export preset") }
+        }
+    }
+}

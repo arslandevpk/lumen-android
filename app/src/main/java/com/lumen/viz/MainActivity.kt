@@ -38,19 +38,24 @@ import java.io.IOException
 
 private val AmoledColors = darkColorScheme(
     background = Color.Black,
-    surface = Color.Black,
-    surfaceVariant = Color.Black,
+    primary = Color(0xFF78E9CA),
+    onPrimary = Color(0xFF06261F),
+    secondary = Color(0xFF78E9CA),
+    secondaryContainer = Color(0xFF184337),
+    onSecondaryContainer = Color(0xFFABF6DF),
+    surface = Color(0xFF101216),
+    surfaceVariant = Color(0xFF171A1F),
     surfaceDim = Color.Black,
     surfaceBright = Color.Black,
     surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color.Black,
-    surfaceContainer = Color.Black,
-    surfaceContainerHigh = Color.Black,
-    surfaceContainerHighest = Color.Black,
+    surfaceContainerLow = Color(0xFF101216),
+    surfaceContainer = Color(0xFF171A1F),
+    surfaceContainerHigh = Color(0xFF1D2127),
+    surfaceContainerHighest = Color(0xFF252931),
     surfaceTint = Color.Black,
     onBackground = Color.White,
     onSurface = Color.White,
-    onSurfaceVariant = Color.White,
+    onSurfaceVariant = Color(0xFFB7BFC9),
 )
 
 class MainActivity : ComponentActivity() {

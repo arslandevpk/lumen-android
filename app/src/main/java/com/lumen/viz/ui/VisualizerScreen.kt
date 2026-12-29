@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalView
 import com.lumen.viz.audio.AudioResponse
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.WindowInsets
@@ -99,14 +100,13 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val BG = Color.Black
-private val SURFACE = Color.Black
+private val SURFACE = Color(0xFA101216)
 private val FG = Color(0xFFFFFFFF)
-private val MUTED = Color(0xFF9AA0AA)
-private val SUBTLE = Color(0xFF6B717C)
-private val ACCENT = Color(0xFF00F0D0)
-private val ACCENT_FG = Color(0xFF001512)
+private val MUTED = Color(0xFFA6ADB9)
+private val SUBTLE = Color(0xFF89929E)
+private val ACCENT = Color(0xFF78E9CA)
 private val DANGER = Color(0xFFFF6B5A)
-private val BORDER = Color(0x26FFFFFF)
+private val BORDER = Color(0x1EFFFFFF)
 
 private val DISPLAY = FontFamily.Serif
 private val BODY = FontFamily.SansSerif
@@ -136,7 +136,11 @@ fun VisualizerScreen(
     onShareDiagnostics: () -> Unit,
     onSaveDiagnostics: () -> Unit,
 ) {
-    var mode by rememberSaveable { mutableStateOf(VizMode.BARS) }
+    val library: PresetLibrary = androidx.lifecycle.viewmodel.compose.viewModel()
+    val active = library.current
+    val mode = active.mode
+    val presetTag = if (active.file == null) mode.name else "IMPORTED_MILK"
+    val currentTag by rememberUpdatedState(presetTag)
     val vulkanAudioBridge = remember { VulkanAudioBridge() }
     var vulkanError by remember { mutableStateOf<String?>(null) }
     var themeId by rememberSaveable { mutableStateOf("seafoam") }
@@ -146,6 +150,7 @@ fun VisualizerScreen(
     var band by rememberSaveable { mutableStateOf(0) }
     var sensitivityStep by rememberSaveable { mutableStateOf(AudioResponse.NEUTRAL) }
     val sliderView = LocalView.current
+    var captureMenu by rememberSaveable { mutableStateOf(false) }
     var showFft by remember { mutableStateOf(false) }
     var confirmExynosHdr by remember { mutableStateOf(false) }
     var wheelOpen by rememberSaveable { mutableStateOf(false) }
@@ -176,11 +181,11 @@ fun VisualizerScreen(
         vulkanAudioBridge.setIntensity(sensNow * 0.5f)
     }
     val diagnostics by DiagnosticsSession.status.collectAsState()
-    LaunchedEffect(diagnostics.state, mode, intro, hdrEnabled) {
+    LaunchedEffect(diagnostics.state, active.id, intro, hdrEnabled) {
         if (DiagnosticsSession.isActive() && !intro && !mode.usesVeloRenderer && !mode.usesVulkanRenderer) {
             val projectM = mode == VizMode.REFLECTIONS
             DiagnosticsSession.reportHdrOutput(mapOf(
-                "preset" to mode.name,
+                "preset" to presetTag,
                 "renderer" to if (projectM) "projectm" else "compose-canvas",
                 "requested" to hdrEnabled.toString(),
                 "format" to "renderer_default_unmeasured",
@@ -243,7 +248,7 @@ fun VisualizerScreen(
                 )
                 DiagnosticsSession.recordAnalysis(
                     frame,
-                    modeNow.name,
+                    currentTag,
                     mapOf("theme" to themeId, "fullscreen" to fullscreen.toString()),
                 )
                 playing = engine.isPlaying()
@@ -254,6 +259,7 @@ fun VisualizerScreen(
         }
     }
 
+    PresetMenu(library, intro)
     val showChrome = if (fullscreen) fullscreenToolbar else pinned ?: (chrome || error != null)
     val showChromeNow by rememberUpdatedState(showChrome)
 
@@ -280,7 +286,11 @@ fun VisualizerScreen(
         }
         when {
             intro -> LumenIntro(introElapsedMs, Modifier.fillMaxSize())
-            mode == VizMode.REFLECTIONS -> MilkdropVisualizer(frame.milkdropAudio, visualizerModifier)
+            mode == VizMode.REFLECTIONS -> androidx.compose.runtime.key(active.id) {
+                MilkdropVisualizer(frame.milkdropAudio, visualizerModifier, active.file) {
+                    library.loaded(active.id, it)
+                }
+            }
             mode.usesVeloRenderer -> VeloParticleVisualizer(mode, frame, frameTimeMs, visualizerModifier, hdrEnabled, hdrGlow)
             mode.usesVulkanRenderer -> VulkanVisualizerView(
                 modifier = visualizerModifier,
@@ -313,7 +323,8 @@ fun VisualizerScreen(
             modifier = Modifier.align(Alignment.TopStart),
             enter = fadeIn(), exit = fadeOut(),
         ) {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 20.dp)) {
+            Column(Modifier.statusBarsPadding().padding(16.dp).clip(RoundedCornerShape(16.dp))
+                .background(SURFACE.copy(alpha = .82f)).padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text("Lumen", color = FG, fontFamily = DISPLAY, fontWeight = FontWeight.Medium,
                     fontSize = 20.sp, letterSpacing = (-0.6).sp)
                 Text(
@@ -340,9 +351,9 @@ fun VisualizerScreen(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(top = 48.dp, start = 12.dp, end = 12.dp, bottom = 12.dp)
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .background(SURFACE)
-                    .border(1.dp, BORDER, RoundedCornerShape(28.dp))
+                    .border(1.dp, BORDER, RoundedCornerShape(24.dp))
                     .pointerInput(Unit) { detectTapGestures { } }
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -391,102 +402,7 @@ fun VisualizerScreen(
                     IconButton(Icons.Filled.Tune, "FFT size") { showFft = true }
                 }
 
-                if (BuildConfig.DEBUG) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onExportCaptureDiagnostics) {
-                            Text("Export capture diagnostics", color = MUTED, fontFamily = BODY, fontSize = 12.sp)
-                        }
-                    }
-                }
-
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Include captured audio", color = FG, fontFamily = BODY, fontSize = 13.sp)
-                        Text("Opt-in raw PCM WAV in the session archive", color = SUBTLE, fontFamily = BODY, fontSize = 10.sp)
-                    }
-                    Switch(
-                        checked = includeCapturedAudio,
-                        enabled = diagnostics.state !in setOf(
-                            DiagnosticsState.PERMISSION_PENDING,
-                            DiagnosticsState.RECORDING,
-                            DiagnosticsState.SAVING,
-                        ),
-                        onCheckedChange = { includeCapturedAudio = it },
-                    )
-                }
-
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Record diagnostics", color = FG, fontFamily = BODY, fontSize = 14.sp)
-                        Text(
-                            "Video captures the full display, including other apps if Lumen is backgrounded.",
-                            color = SUBTLE, fontFamily = BODY, fontSize = 10.sp,
-                        )
-                        val statusText = diagnostics.message ?: when (diagnostics.state) {
-                            DiagnosticsState.IDLE -> "Off"
-                            DiagnosticsState.PERMISSION_PENDING -> "Permission pending"
-                            DiagnosticsState.RECORDING -> "Recording session"
-                            DiagnosticsState.SAVING -> "Saving session archive"
-                            DiagnosticsState.SAVED -> diagnostics.export?.name ?: "Session saved"
-                            DiagnosticsState.FAILED -> "Recording failed"
-                        }
-                        Text(statusText, color = MUTED, fontFamily = BODY, fontSize = 11.sp,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (diagnostics.state == DiagnosticsState.SAVED) {
-                        TextButton(onClick = onShareDiagnostics) { Text("Share", color = ACCENT) }
-                        TextButton(onClick = onSaveDiagnostics) { Text("Save", color = ACCENT) }
-                    }
-                    Switch(
-                        checked = diagnostics.state == DiagnosticsState.PERMISSION_PENDING ||
-                            diagnostics.state == DiagnosticsState.RECORDING ||
-                            diagnostics.state == DiagnosticsState.SAVING,
-                        enabled = diagnostics.state != DiagnosticsState.SAVING,
-                        onCheckedChange = { enabled ->
-                            val initial = mapOf(
-                                "audioSource" to selected.name,
-                                "preset" to mode.name,
-                                "theme" to themeId,
-                                "fftSizeRequested" to fftSize.toString(),
-                                "sensitivityStep" to sensitivityStep.toString(),
-                                "sensitivityGain" to sensNow.toString(),
-                                "sensitivityUnits" to "AudioResponse gain multiplier",
-                                "includeCapturedAudio" to includeCapturedAudio.toString(),
-                                "fullscreen" to fullscreen.toString(),
-                                "displayRateRequestedHz" to displayRate.toString(),
-                                "renderer" to when {
-                                    mode == VizMode.REFLECTIONS -> "native-projectm-opengl"
-                                    mode.usesVeloRenderer -> "velo-opengl"
-                                    mode.usesVulkanRenderer -> "vulkan-vulkan"
-                                    else -> "compose-canvas"
-                                },
-                            )
-                            onDiagnosticsToggle(enabled, initial, includeCapturedAudio)
-                        },
-                    )
-                }
-
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    VizMode.entries.forEach { m ->
-                        ModeChip(m.label, modeIcon(m), active = mode == m) {
-                            mode = m
-                            DiagnosticsSession.event("preset_changed", mapOf(
-                                "preset" to m.name,
-                                "renderer" to if (m == VizMode.REFLECTIONS) "native-projectm-opengl"
-                                    else if (m.usesVeloRenderer) "velo-opengl"
-                                    else if (m.usesVulkanRenderer) "vulkan-vulkan"
-                                    else "compose-canvas",
-                            ))
-                        }
-                    }
-                }
+                PresetControls(library)
 
                 if (themeId == "custom" && wheelOpen) {
                     Row(verticalAlignment = Alignment.CenterVertically,
@@ -594,6 +510,125 @@ fun VisualizerScreen(
             }
         }
 
+        val recording = diagnostics.state == DiagnosticsState.RECORDING
+        val saving = diagnostics.state == DiagnosticsState.SAVING
+        if (!intro && (showChrome || recording || saving)) {
+            TextButton(
+                onClick = { captureMenu = true },
+                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp)
+                    .clip(RoundedCornerShape(16.dp)).background(SURFACE.copy(alpha = .94f)),
+            ) {
+                Text(when {
+                    recording -> "●  Recording"
+                    saving -> "Saving…"
+                    else -> "Capture & Logs  ›"
+                }, color = if (recording) DANGER else ACCENT, fontSize = 13.sp)
+            }
+        }
+
+        if (captureMenu) {
+            AlertDialog(
+                onDismissRequest = { captureMenu = false },
+                containerColor = SURFACE,
+                title = { Text("Capture & Logs", color = FG) },
+                text = {
+                    Column(
+                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Include captured audio", color = FG, fontFamily = BODY, fontSize = 13.sp)
+                                Text("Save a WAV file in the session archive.", color = SUBTLE, fontFamily = BODY, fontSize = 12.sp)
+                            }
+                            Switch(
+                                checked = includeCapturedAudio,
+                                enabled = diagnostics.state !in setOf(
+                                    DiagnosticsState.PERMISSION_PENDING,
+                                    DiagnosticsState.RECORDING,
+                                    DiagnosticsState.SAVING,
+                                ),
+                                onCheckedChange = { includeCapturedAudio = it },
+                            )
+                        }
+
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Record diagnostics", color = FG, fontFamily = BODY, fontSize = 14.sp)
+                                Text(
+                                    "Video captures the full display, including other apps if Lumen is backgrounded.",
+                                    color = SUBTLE, fontFamily = BODY, fontSize = 12.sp,
+                                )
+                                val statusText = diagnostics.message ?: when (diagnostics.state) {
+                                    DiagnosticsState.IDLE -> "Off"
+                                    DiagnosticsState.PERMISSION_PENDING -> "Permission pending"
+                                    DiagnosticsState.RECORDING -> "Recording session"
+                                    DiagnosticsState.SAVING -> "Saving session archive"
+                                    DiagnosticsState.SAVED -> diagnostics.export?.name ?: "Session saved"
+                                    DiagnosticsState.FAILED -> "Recording failed"
+                                }
+                                Text(statusText, color = MUTED, fontFamily = BODY, fontSize = 12.sp,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            Switch(
+                                checked = diagnostics.state == DiagnosticsState.PERMISSION_PENDING ||
+                                    diagnostics.state == DiagnosticsState.RECORDING ||
+                                    diagnostics.state == DiagnosticsState.SAVING,
+                                enabled = diagnostics.state != DiagnosticsState.SAVING,
+                                onCheckedChange = { enabled ->
+                                    val initial = mapOf(
+                                        "audioSource" to selected.name,
+                                        "preset" to presetTag,
+                                        "theme" to themeId,
+                                        "fftSizeRequested" to fftSize.toString(),
+                                        "sensitivityStep" to sensitivityStep.toString(),
+                                        "sensitivityGain" to sensNow.toString(),
+                                        "sensitivityUnits" to "AudioResponse gain multiplier",
+                                        "includeCapturedAudio" to includeCapturedAudio.toString(),
+                                        "fullscreen" to fullscreen.toString(),
+                                        "displayRateRequestedHz" to displayRate.toString(),
+                                        "renderer" to when {
+                                            mode == VizMode.REFLECTIONS -> "native-projectm-opengl"
+                                            mode.usesVeloRenderer -> "velo-opengl"
+                                            mode.usesVulkanRenderer -> "vulkan-vulkan"
+                                            else -> "compose-canvas"
+                                        },
+                                    )
+                                    onDiagnosticsToggle(enabled, initial, includeCapturedAudio)
+                                    if (enabled) captureMenu = false
+                                },
+                            )
+                        }
+
+
+                        if (diagnostics.state == DiagnosticsState.SAVED) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = onShareDiagnostics) { Text("Share", color = ACCENT) }
+                                TextButton(onClick = onSaveDiagnostics) { Text("Save", color = ACCENT) }
+                            }
+                        }
+                        if (BuildConfig.DEBUG) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = onExportCaptureDiagnostics) {
+                                    Text("Export capture diagnostics", color = MUTED, fontFamily = BODY, fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { captureMenu = false }) { Text("Done", color = ACCENT) }
+                },
+            )
+        }
+
         if (confirmExynosHdr) {
             AlertDialog(
                 onDismissRequest = { confirmExynosHdr = false },
@@ -698,35 +733,17 @@ private fun IconButton(icon: ImageVector, label: String, active: Boolean = false
                        enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (active) ACCENT else Color.Transparent)
+            .background(if (active) ACCENT.copy(alpha = 0.16f) else Color.Transparent)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label,
-            tint = when { !enabled -> FG.copy(alpha = 0.3f); active -> ACCENT_FG; else -> FG.copy(alpha = 0.85f) },
+            tint = when { !enabled -> FG.copy(alpha = 0.3f); active -> ACCENT; else -> FG.copy(alpha = 0.85f) },
             modifier = Modifier.size(20.dp))
     }
 }
 
-@Composable
-private fun ModeChip(label: String, icon: ImageVector, active: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.height(36.dp).clip(RoundedCornerShape(8.dp))
-            .background(if (active) SURFACE else Color.Transparent)
-            .border(1.dp, if (active) BORDER else Color.Transparent, RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(icon, contentDescription = null, tint = if (active) FG else FG.copy(alpha = 0.85f),
-            modifier = Modifier.size(16.dp))
-        Text(label, color = if (active) FG else FG.copy(alpha = 0.85f),
-            fontFamily = BODY, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-    }
-}
-
-private fun modeIcon(m: VizMode): ImageVector = when (m) {
+internal fun modeIcon(m: VizMode): ImageVector = when (m) {
     VizMode.BARS -> Icons.Filled.GraphicEq
     VizMode.ORBIT -> Icons.Filled.RadioButtonChecked
     VizMode.PULSE -> Icons.Filled.Sensors
