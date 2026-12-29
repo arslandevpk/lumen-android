@@ -233,18 +233,28 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
                     val bundled = app.assets.open("reflections-on-black-tiles.milk").use { MilkImport.id(it.readBytes()) }
                     val uris = tree?.let(::folder) ?: files
                     require(uris.size <= 1000) { "Select up to 1,000 presets per import" }
-                    for (uri in uris) {
-                        var name = "File"
+                    var attempted = 0
+                    var size = 0L
+                    fun skip(name: String, e: Exception) {
+                        rejected++
+                        val reason = when (e) {
+                            is java.util.zip.ZipException -> "Unreadable or encrypted ZIP"
+                            is IllegalArgumentException -> e.message ?: "Invalid file"
+                            else -> "Unable to read or save"
+                        }
+                        if (errors.size < 3) errors.add(name.take(50)+" · "+reason.take(80))
+                    }
+                    fun accept(name: String, read: () -> ByteArray) {
+                        attempted++
                         try {
-                            require(uri.scheme == "content")
-                            name = resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)
-                                ?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty()
-                            require(name.endsWith(".milk",true)) { "Choose .milk files" }
-                            val bytes = requireNotNull(resolver.openInputStream(uri)).use(MilkImport::read)
+                            require(size <= 128L * MilkImport.LIMIT) { "Import exceeds 128 MiB" }
+                            val bytes = read()
+                            size += bytes.size
+                            require(size <= 128L * MilkImport.LIMIT) { "Import exceeds 128 MiB" }
                             val tex = MilkImport.inspect(bytes)
                             val id = MilkImport.id(bytes)
                             val dest = File(dir,"$id.milk")
-                            if (dest.exists() || id == bundled) { duplicate++; continue }
+                            if (dest.exists() || id == bundled) { duplicate++; return }
                             val title = name.dropLast(5).trim().take(150).ifBlank { "Untitled" }
                             val temp = File.createTempFile("new",".tmp",dir)
                             try {
@@ -255,10 +265,28 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
                             prefs.edit().putString("name."+id,title).putString("tex."+id,tex)
                                 .putString("author."+id,author).apply()
                             added.add(Entry(id,title,VizMode.REFLECTIONS,dest,dest.lastModified(),tex,author))
-                        } catch (e: Exception) {
-                            rejected++
-                            if (errors.size < 3) errors.add(name.take(50)+" · "+(if (e is IllegalArgumentException) e.message else "Unable to read or save"))
+                        } catch (e: Exception) { skip(name,e) }
+                    }
+                    for (uri in uris) {
+                        if (attempted >= 1000 || size > 128L * MilkImport.LIMIT) {
+                            errors.add("Import limit reached. Choose a smaller batch.")
+                            break
                         }
+                        var name = "File"
+                        try {
+                            require(uri.scheme == "content")
+                            name = resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)
+                                ?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty()
+                            when {
+                                name.endsWith(".zip",true) -> requireNotNull(resolver.openInputStream(uri)).use {
+                                    MilkImport.archive(it,app.cacheDir,1000-attempted,::accept)
+                                }
+                                name.endsWith(".milk",true) -> accept(name) {
+                                    requireNotNull(resolver.openInputStream(uri)).use(MilkImport::read)
+                                }
+                                else -> throw IllegalArgumentException("Choose a preset or ZIP")
+                            }
+                        } catch (e: Exception) { skip(name,e) }
                     }
                 }
                 entries = entries + added

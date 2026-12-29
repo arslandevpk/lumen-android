@@ -26,4 +26,28 @@ class MilkImportTest {
         assertEquals(MilkImport.id(bytes), MilkImport.id(MilkImport.read(bytes.inputStream())))
         assertNotEquals(MilkImport.id(bytes), MilkImport.id((valid+"zoom=2").toByteArray()))
     }
+
+    @Test fun nestedZipReadsOnlyPresetsAndCleansUp() {
+        val folder = java.nio.file.Files.createTempDirectory("milk-test").toFile()
+        try {
+            val zip = java.io.ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(zip).use { stream ->
+                for (name in listOf("album/A.MILK", "B.milk", "cover.jpg", "more.zip", "__MACOSX/._A.milk")) {
+                    stream.putNextEntry(java.util.zip.ZipEntry(name))
+                    stream.write(valid.toByteArray())
+                    stream.closeEntry()
+                }
+            }
+            val seen = mutableListOf<String>()
+            MilkImport.archive(zip.toByteArray().inputStream(),folder,2) { name, read ->
+                seen.add(name)
+                assertArrayEquals(valid.toByteArray(),read())
+            }
+            assertEquals(listOf("A.MILK","B.milk"),seen)
+            assertThrows(IllegalArgumentException::class.java) {
+                MilkImport.archive(zip.toByteArray().inputStream(),folder,1) { _, _ -> fail() }
+            }
+            assertTrue(folder.listFiles().orEmpty().isEmpty())
+        } finally { folder.deleteRecursively() }
+    }
 }

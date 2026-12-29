@@ -2,6 +2,9 @@ package com.lumen.viz.ui
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.File
+import java.util.zip.ZipFile
+import java.util.zip.CRC32
 import java.security.MessageDigest
 
 internal object MilkImport {
@@ -36,6 +39,44 @@ internal object MilkImport {
             image.findAll(text).map { it.groupValues[1].trim() }
         return names.map { it.take(60) }
             .filterNot { builtIn.matches(it) }.distinct().take(3).joinToString()
+    }
+
+    // Only read matching entries. Archive names are never used as disk paths.
+    fun archive(input: InputStream, cache: File, remaining: Int,
+                consume: (String, () -> ByteArray) -> Unit) {
+        val tmp = File.createTempFile("presets-", ".zip", cache)
+        try {
+            tmp.outputStream().use { out ->
+                val buffer = ByteArray(32768)
+                var total = 0
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    require(n > 0 && total <= 64 * LIMIT) { "ZIP exceeds 64 MiB" }
+                    out.write(buffer, 0, n)
+                }
+            }
+            ZipFile(tmp).use { zip ->
+                require(zip.size() <= 20000) { "Too many ZIP entries" }
+                val matches = zip.entries().asSequence().filter {
+                    !it.isDirectory && it.name.endsWith(".milk", true) &&
+                        !it.name.startsWith("__MACOSX/") && !it.name.substringAfterLast('/').startsWith("._")
+                }.toList()
+                require(matches.isNotEmpty()) { "No presets found in ZIP" }
+                require(matches.size <= remaining) { "Limit of 1,000 presets per import" }
+                for (entry in matches) {
+                    val title = entry.name.replace('\\','/').substringAfterLast('/')
+                    consume(title) {
+                        require(entry.size in 1L..LIMIT.toLong()) { "Empty or over 1 MiB" }
+                        val data = zip.getInputStream(entry).use { read(it) }
+                        require(data.size.toLong() == entry.size &&
+                            CRC32().apply { update(data) }.value == entry.crc) { "Damaged ZIP entry" }
+                        data
+                    }
+                }
+            }
+        } finally { tmp.delete() }
     }
 
     fun id(bytes: ByteArray) = MessageDigest.getInstance("SHA-256")

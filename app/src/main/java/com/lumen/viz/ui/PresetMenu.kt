@@ -128,7 +128,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                     Text("Import")
                 }
                 DropdownMenu(expanded = popup == "import", onDismissRequest = { popup = "" }) {
-                    DropdownMenuItem(text = { Text("Choose .milk files") }, onClick = { popup = ""; files() })
+                    DropdownMenuItem(text = { Text("Choose presets or ZIP") }, onClick = { popup = ""; files() })
                     DropdownMenuItem(text = { Text("Import folder") }, onClick = { popup = ""; folder() })
                 }
             }
@@ -188,7 +188,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
             IconButton(onClick = { lib.report = "" }) { Icon(Icons.Default.Close,"Dismiss",tint = ash) }
         }
         if (results.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text(if (lib.filter == "Imported" && query.isEmpty()) "Import .milk files or a folder to get started."
+            Text(if (lib.filter == "Imported" && query.isEmpty()) "Choose a preset, ZIP or folder to get started."
                 else "No matching presets",color = ash)
         } else LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(results,key = { it.id }) { item ->
@@ -220,7 +220,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                             DropdownMenuItem(text = { Text("Add to collection") },onClick = { action(item,"Collection") })
                             if (item.file != null) DropdownMenuItem(text = { Text("Rename") },onClick = { action(item,"Rename") })
                             if (item.mode == VizMode.REFLECTIONS) {
-                                DropdownMenuItem(text = { Text("Export .milk") },onClick = { popup = ""; export(item) })
+                                DropdownMenuItem(text = { Text("Export preset") },onClick = { popup = ""; export(item) })
                                 DropdownMenuItem(text = { Text("Share") },onClick = { popup = ""; lib.export(item) })
                             }
                             if (item.file != null) DropdownMenuItem(text = { Text("Delete") },enabled = !lib.busy,
