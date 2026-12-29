@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -516,13 +517,12 @@ fun VisualizerScreen(
             TextButton(
                 onClick = { captureMenu = true },
                 modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp)
-                    .clip(RoundedCornerShape(16.dp)).background(SURFACE.copy(alpha = .94f)),
+                    .semantics { stateDescription = if (recording) "Recording" else "Not recording" }
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (recording) Color(0xFF183D35) else SURFACE.copy(alpha = .94f))
+                    .border(1.dp, if (recording) ACCENT else Color.Transparent, RoundedCornerShape(16.dp)),
             ) {
-                Text(when {
-                    recording -> "●  Recording"
-                    saving -> "Saving…"
-                    else -> "Capture & Logs  ›"
-                }, color = if (recording) DANGER else ACCENT, fontSize = 13.sp)
+                Text("Logcat", color = if (recording) ACCENT else MUTED, fontSize = 13.sp)
             }
         }
 
@@ -530,7 +530,7 @@ fun VisualizerScreen(
             AlertDialog(
                 onDismissRequest = { captureMenu = false },
                 containerColor = SURFACE,
-                title = { Text("Capture & Logs", color = FG) },
+                title = { Text("Logcat", color = FG) },
                 text = {
                     Column(
                         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
