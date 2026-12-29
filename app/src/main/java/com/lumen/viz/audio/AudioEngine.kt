@@ -677,12 +677,9 @@ class AudioEngine(private val context: Context) {
                 readCalls++
                 if (r < 0) {
                     CaptureDiagnostics.error(TAG, "AudioRecord.read failed: $r")
-                    if (DiagnosticsSession.isActive()) {
-                        DiagnosticsSession.event("audio_read_error", mapOf(
-                                "streamId" to streamId.toString(),
-                                "readResult" to r.toString(),
-                        ))
-                    }
+                    DiagnosticsSession.event("audio_read_error", mapOf(
+                        "source" to "INTERNAL", "streamId" to streamId.toString(), "readResult" to r.toString()
+                    ))
                     onStatus?.invoke("Capture stopped (error $r). Try Internal again.")
                     break
                 }

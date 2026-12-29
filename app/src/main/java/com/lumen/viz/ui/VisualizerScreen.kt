@@ -221,8 +221,25 @@ fun VisualizerScreen(
         !intro && mode == VizMode.REFLECTIONS -> 120f
         else -> 90f
     }
+    LaunchedEffect(intro, library.open, captureMenu, showFft, confirmExynosHdr, fullscreen) {
+        LumenCapture.screenChanged(when {
+            library.open -> "presets"
+            captureMenu -> "logcat"
+            confirmExynosHdr -> "hdr_confirmation"
+            showFft -> "settings"
+            intro -> "intro"
+            fullscreen -> "fullscreen"
+            else -> "visualizer"
+        })
+    }
+    LaunchedEffect(themeId) {
+        LumenCapture.event("theme_selected", mapOf("theme" to themeId))
+    }
+    LaunchedEffect(error) {
+        if (error != null) LumenCapture.event("visualizer_status_error", warning = true)
+    }
     LaunchedEffect(active.id, selected, intro) {
-        if (!intro) LumenCapture.selection(presetTag, selected.name, active.category)
+        if (!intro) LumenCapture.selection(presetTag, selected.name, if (active.file != null) "Milk" else active.category)
     }
     LaunchedEffect(diagnostics.state) {
         LumenCapture.event("diagnostic_session", mapOf("state" to diagnostics.state.name),
@@ -636,14 +653,14 @@ fun VisualizerScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             TextButton(onClick = {
                                 val available = LumenCapture.sessionUrl() != null
-                                if (available) LumenCapture.event("lumen_issue_marker", mapOf(
+                                LumenCapture.event("lumen_issue_marker", mapOf(
                                     "fft_requested" to fftSize.toString(),
                                     "gain_x100" to (sensNow * 100).toInt().toString(),
                                     "signal_pct" to (frame.intensity * 100).toInt().toString(),
                                     "sample_rate" to frame.sampleRateHz.toString()
                                 ), warning = true)
                                 android.widget.Toast.makeText(sliderView.context,
-                                    if (available) "Issue marked locally" else "Bitdrift session unavailable",
+                                    if (available) "Issue marked" else "Issue marked · Bitdrift unavailable",
                                     android.widget.Toast.LENGTH_SHORT).show()
                             }) { Text("Mark issue", color = ACCENT) }
                             TextButton(onClick = {

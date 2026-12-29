@@ -116,6 +116,7 @@ private class MilkdropView(context: Context, imported: File?, private val onFail
         private var lastAudioTime = 0L
         private var width = 0
         private var height = 0
+        private val health = com.lumen.viz.diagnostics.RenderWindow("projectm")
         private var renderedFrames = 0L
         private var nativePcmSubmissionCount = 0L
 
@@ -176,6 +177,7 @@ private class MilkdropView(context: Context, imported: File?, private val onFail
             lastAudio = audio
             MilkdropNative.render(handle, pcm, if (audio?.right == null) 1 else 2)
             if (pcm != null) nativePcmSubmissionCount++
+            health.drawn(presetTag)
             renderedFrames++
             if (diagnosticsActive) DiagnosticsSession.recordRendererInput(mapOf(
                 "analysisFrameId" to (audio?.analysisFrameId?.toString() ?: "0"),

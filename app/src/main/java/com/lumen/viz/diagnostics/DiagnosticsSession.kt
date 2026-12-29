@@ -229,6 +229,7 @@ object DiagnosticsSession {
     }
 
     fun event(name: String, fields: Map<String, String> = emptyMap()) {
+        LumenCapture.fromLocalEvent(name, fields)
         val session = active.get() ?: return
         val now = System.nanoTime()
         val obj = JSONObject()

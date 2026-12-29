@@ -27,6 +27,7 @@ private val canvasFrameCount = AtomicLong()
 
 @Composable
 fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Modifier) {
+    val health = androidx.compose.runtime.remember(mode) { com.lumen.viz.diagnostics.RenderWindow("canvas") }
     Canvas(modifier) {
         val diagnosticsActive = DiagnosticsSession.isActive()
         val startedAtNs = if (diagnosticsActive) System.nanoTime() else 0L
@@ -54,6 +55,7 @@ fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Mod
             VizMode.NEBULA_TUNNEL, VizMode.LIQUID_FERROFLUID,
             VizMode.SYNTHWAVE_HORIZON, VizMode.PARTICLE_OCEAN, VizMode.HYPERSPACE, VizMode.HYPER_K -> Unit
         }
+        health.drawn(mode.name)
         if (diagnosticsActive) {
             val usesWaveform = mode == VizMode.WAVE || mode == VizMode.RIBBON
             val now = System.nanoTime()

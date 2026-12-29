@@ -102,6 +102,9 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
     }
 
     fun settings() {
+        LumenCapture.event("library_settings", mapOf(
+            "category" to if (filter.startsWith("#")) "collection" else filter,
+            "sort_order" to sort, "shuffle" to shuffle.toString(), "interval_s" to seconds))
         prefs.edit().putString("filter",filter).putString("sort",sort)
             .putBoolean("shuffle",shuffle).putInt("seconds",seconds).apply()
     }
@@ -113,17 +116,21 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
     }
 
     fun favourite(e: Entry) {
+        LumenCapture.event("preset_favourite", mapOf("category" to e.category, "enabled" to (!e.favourite).toString()))
         prefs.edit().putBoolean("fav."+e.id,!e.favourite).apply()
         replace(e.copy(favourite = !e.favourite))
     }
 
     fun rename(e: Entry, name: String) {
         if (e.file == null || name.isBlank()) return
+        LumenCapture.event("preset_renamed")
         prefs.edit().putString("name."+e.id,name.trim()).apply()
         replace(e.copy(name = name.trim()))
     }
 
     fun group(ids: Set<String>, title: String, remove: Boolean = false) {
+        LumenCapture.event("collection_changed", mapOf("count" to ids.size,
+            "action" to if (remove) "remove" else "add"))
         val editor = prefs.edit()
         fun update(e: Entry): Entry {
             if (e.id !in ids) return e
@@ -168,6 +175,8 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
         prefs.edit().putBoolean("bad."+id,failed).putLong("time."+id,item.played).apply()
         replace(item)
         if (failed) {
+            LumenCapture.event("preset_recovery", mapOf("fallback" to
+                if (good.id == id) "Lumen" else good.category), warning = true)
             toast("Couldn’t load "+item.name+". Skipped in rotation.")
             current = if (good.id == id) entries.first { it.mode == VizMode.BARS } else good
         } else {
@@ -213,6 +222,9 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
             if (back.size >= 100) back.removeFirst()
             back.addLast(current.id)
         }
+        LumenCapture.event("rotation_step", mapOf(
+            "trigger" to if (automatic) "timer" else if (delta < 0) "previous" else "next",
+            "queue_size" to queue.size, "shuffle" to shuffle.toString()))
         select(target)
     }
 
@@ -349,6 +361,8 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
                     edit.remove("$key.$id")
                 edit.apply()
                 entries = entries.filterNot { it.id in removed }
+                LumenCapture.event("preset_deleted", mapOf("deleted" to removed.size,
+                    "failed" to targets.size - removed.size), warning = targets.size != removed.size)
                 resetEmptyGroup()
                 report = removed.size.toString()+" deleted · "+(targets.size-removed.size)+" failed"
             } finally { busy = false }
@@ -381,7 +395,11 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
                         .putExtra(Intent.EXTRA_STREAM,share).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     app.startActivity(Intent.createChooser(intent,"Share preset").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
-            } catch (_: Exception) { toast("Couldn’t export preset") }
+                LumenCapture.event(if (share == null) "preset_exported" else "preset_share_requested")
+            } catch (_: Exception) {
+                LumenCapture.event("preset_export_failed", failure = true)
+                toast("Couldn’t export preset")
+            }
         }
     }
 }

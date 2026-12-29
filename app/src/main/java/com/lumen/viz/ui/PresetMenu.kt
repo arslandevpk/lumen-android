@@ -101,6 +101,21 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
     val results = remember(lib.entries, lib.filter, lib.sort, query) {
         lib.list().filter { it.name.contains(query.trim(),true) || it.author.contains(query.trim(),true) || it.category.contains(query.trim(),true) }
     }
+    LaunchedEffect(query) {
+        if (query.isNotBlank()) {
+            delay(700)
+            com.lumen.viz.diagnostics.LumenCapture.event("preset_search", mapOf("matches" to results.size))
+        }
+    }
+    LaunchedEffect(popup, edit) {
+        val panel = when {
+            edit.isNotEmpty() -> edit.lowercase()
+            popup.isEmpty() -> return@LaunchedEffect
+            popup in listOf("import", "category", "sort") -> popup
+            else -> "preset_actions"
+        }
+        com.lumen.viz.diagnostics.LumenCapture.event("library_panel", mapOf("panel" to panel))
+    }
     val selectedItems = lib.entries.filter { it.id in selected }
     fun toggle(id: String) { selected = if (id in selected) selected-id else selected+id }
     fun choose(filter: String) {

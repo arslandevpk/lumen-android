@@ -247,6 +247,7 @@ private class VeloParticleView(
         private var reportedFrame = false
         private var width = 1
         private var height = 1
+        private val health = com.lumen.viz.diagnostics.RenderWindow("opengl")
         private var renderedFrames = 0L
         private var lastConsumedFrameId = -1L
 
@@ -518,6 +519,7 @@ private class VeloParticleView(
                     reportedFrame = true
                     Log.i("LumenParticles", "$label rendered its first frame")
                 }
+                health.drawn(mode?.name ?: "INTRO")
                 renderedFrames++
                 val hdrSession = DiagnosticsSession.activeSessionId()
                 if (hdrSession != null && (hdrSession != reportedHdrSession || glow != reportedHdrGlow)) {

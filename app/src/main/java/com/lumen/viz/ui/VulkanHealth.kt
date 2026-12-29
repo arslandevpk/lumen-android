@@ -4,11 +4,6 @@ import com.lumen.viz.diagnostics.LumenCapture
 import android.os.Handler
 import android.os.Looper
 import com.lumen.viz.diagnostics.DiagnosticsSession
-import com.posthog.PostHog
-import sh.measure.android.Measure
-import sh.measure.android.attributes.AttributeValue
-import sh.measure.android.attributes.IntAttr
-import sh.measure.android.attributes.StringAttr
 
 /** Render-thread counters. No audio buffers, raw frequency bins or exception text leave the device. */
 internal class VulkanHealth {
@@ -82,16 +77,9 @@ internal class VulkanHealth {
         main.post {
             val fields = mutableMapOf<String, Any>("preset" to preset.nativeId, "status" to status)
             fields.putAll(counts)
-            LumenCapture.event(event, fields.mapValues { it.value.toString() },
+            LumenCapture.event(event, fields,
                 warning = status != "active", failure = event == "vulkan_render_error")
             runCatching { DiagnosticsSession.event(event, fields.mapValues { it.value.toString() }) }
-            runCatching { PostHog.capture(event, properties = fields) }
-            runCatching {
-                val attrs = mutableMapOf<String, AttributeValue>(
-                    "preset" to StringAttr(preset.nativeId), "status" to StringAttr(status))
-                counts.forEach { (key, value) -> attrs[key] = IntAttr(value) }
-                Measure.trackEvent(event, attrs)
-            }
         }
     }
 }

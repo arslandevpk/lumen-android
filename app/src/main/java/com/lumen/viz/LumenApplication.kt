@@ -9,13 +9,15 @@ import sh.measure.android.config.MeasureConfig
 class LumenApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        Measure.init(this, MeasureConfig())
+        runCatching { Measure.init(this, MeasureConfig()) }
+            .onFailure { android.util.Log.w("LumenCapture", "Measure unavailable") }
 
         val config = PostHogAndroidConfig(
             projectToken = POSTHOG_PROJECT_TOKEN,
             host = POSTHOG_HOST
         )
-        PostHogAndroid.setup(this, config)
+        runCatching { PostHogAndroid.setup(this, config) }
+            .onFailure { android.util.Log.w("LumenCapture", "PostHog unavailable") }
         com.lumen.viz.diagnostics.LumenCapture.start(this)
     }
 

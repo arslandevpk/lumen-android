@@ -28,6 +28,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.lumen.viz.audio.AudioEngine
 import com.lumen.viz.audio.CaptureDiagnostics
 import com.lumen.viz.audio.ProjectionService
+import com.lumen.viz.diagnostics.LumenCapture
 import com.lumen.viz.diagnostics.DiagnosticsSession
 import com.lumen.viz.diagnostics.DiagnosticsState
 import com.lumen.viz.model.AudioSource
@@ -75,6 +76,26 @@ class MainActivity : ComponentActivity() {
     private var pendingProjectionAction: (() -> Unit)? = null
     private var captureCallbackPending = false
     private var lastExport: File? = null
+    private val healthHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val reportSeek = Runnable { LumenCapture.event("file_seek") }
+    private val deviceSample = object : Runnable {
+        override fun run() {
+            runCatching {
+                val power = getSystemService(android.os.PowerManager::class.java)
+                val thermal = power?.currentThermalStatus ?: -1
+                val heap = Runtime.getRuntime()
+                LumenCapture.event("device_health", mapOf(
+                    "thermal_status" to thermal,
+                    "power_save" to (power?.isPowerSaveMode == true).toString(),
+                    "heap_mb" to ((heap.totalMemory() - heap.freeMemory()) / 1048576).toInt(),
+                    "heap_limit_mb" to (heap.maxMemory() / 1048576).toInt(),
+                    "native_heap_mb" to (android.os.Debug.getNativeHeapAllocatedSize() / 1048576).toInt(),
+                    "refresh_hz" to (display?.refreshRate?.toInt() ?: 0)
+                ), warning = thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE)
+            }
+            healthHandler.postDelayed(this, 30000L)
+        }
+    }
 
     private val micPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -108,6 +129,7 @@ class MainActivity : ComponentActivity() {
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {}
+            LumenCapture.event("audio_file_selected")
             openAudioFile(uri)
         }
     }
@@ -218,8 +240,10 @@ class MainActivity : ComponentActivity() {
                 contentResolver.openOutputStream(uri)?.use { output ->
                     source.inputStream().use { input -> input.copyTo(output) }
                 } ?: throw IOException("Could not open the selected destination")
+                LumenCapture.event("diagnostics_saved")
                 runOnUiThread { Toast.makeText(this, "Diagnostics archive saved", Toast.LENGTH_SHORT).show() }
             } catch (e: Exception) {
+                LumenCapture.event("diagnostics_save_failed", failure = true)
                 runOnUiThread { error = "Could not save diagnostics ZIP: ${e.message ?: e.javaClass.simpleName}" }
             }
         }, "lumen-diagnostics-save").start()
@@ -260,6 +284,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onSeek = {
                         engine.seekRatio(it)
+                        healthHandler.removeCallbacks(reportSeek)
+                        healthHandler.postDelayed(reportSeek, 500L)
                         DiagnosticsSession.event("file_playback_seek_requested", mapOf("ratio" to it.toString()))
                     },
                     onFullscreen = ::toggleFullscreen,
@@ -299,8 +325,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onLowMemory() {
+        super.onLowMemory()
+        LumenCapture.event("low_memory", warning = true)
+    }
+
     override fun onResume() {
         super.onResume()
+        healthHandler.removeCallbacks(deviceSample)
+        healthHandler.post(deviceSample)
         applyHdrDisplay()
         applyFullscreen()
         DiagnosticsSession.event("app_resumed")
@@ -344,6 +377,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         DiagnosticsSession.event("app_backgrounded", mapOf("videoContinues" to "true"))
+        healthHandler.removeCallbacksAndMessages(null)
         super.onStop()
     }
 
@@ -383,6 +417,7 @@ class MainActivity : ComponentActivity() {
         initialState: Map<String, String>,
         includeCapturedAudio: Boolean,
     ) {
+        LumenCapture.event("recording_requested", mapOf("enabled" to enabled.toString(), "include_audio" to includeCapturedAudio.toString()))
         if (enabled) {
             if (!DiagnosticsSession.start(this, initialState + mapOf(
                 "hdrRequested" to (hdrEnabled && hdrAvailable).toString(),
@@ -451,6 +486,7 @@ class MainActivity : ComponentActivity() {
             .setType("application/x-7z-compressed")
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        LumenCapture.event("diagnostics_share_requested")
         startActivity(Intent.createChooser(send, "Share diagnostics session"))
     }
 
