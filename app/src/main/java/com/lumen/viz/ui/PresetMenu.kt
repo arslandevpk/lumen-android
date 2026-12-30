@@ -3,6 +3,7 @@ package com.lumen.viz.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -34,31 +35,29 @@ import kotlinx.coroutines.delay
 
 private val mint = Color(0xFF78E9CA)
 private val ash = Color(0xFFA6ADB9)
-private val tile = Color(0xFF171A1F)
+private val tile: Color @Composable get() = if (androidx.compose.foundation.isSystemInDarkTheme()) Color.Black else Color(0xFF171A1F)
 private val rounded = RoundedCornerShape(16.dp)
 
 @Composable
 internal fun PresetControls(lib: PresetLibrary) {
-    Row(Modifier.fillMaxWidth().clip(rounded).background(tile), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(rounded).background(tile).border(1.dp, Color(0x33FFFFFF), rounded), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clip(rounded).clickable { lib.open = true }.padding(10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.LibraryMusic, "Open presets", tint = mint)
             Spacer(Modifier.width(10.dp))
-            Column {
-                Text("PRESETS  ›", color = mint, fontSize = 10.sp, letterSpacing = 1.sp)
-                Text(lib.current.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Text("Presets - ${lib.current.name}", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = { lib.step(-1) }) { Icon(Icons.Default.SkipPrevious,"Previous preset", tint = Color.White) }
-        IconButton(onClick = { lib.step(1) }) { Icon(Icons.Default.SkipNext,"Next preset", tint = Color.White) }
+        IconButton(enabled = !lib.locked, onClick = { lib.step(-1) }) { Icon(Icons.Default.SkipPrevious,"Previous preset", tint = if (lib.locked) ash.copy(alpha = 0.4f) else Color.White) }
+        Spacer(Modifier.width(8.dp))
+        IconButton(enabled = !lib.locked, onClick = { lib.step(1) }) { Icon(Icons.Default.SkipNext,"Next preset", tint = if (lib.locked) ash.copy(alpha = 0.4f) else Color.White) }
     }
 }
 
 @Composable
 internal fun PresetMenu(lib: PresetLibrary, intro: Boolean) {
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(owner, intro, lib.ready, lib.open, lib.seconds, lib.current.id) {
-        if (intro || !lib.ready || lib.open || lib.seconds <= 0) return@LaunchedEffect
+    LaunchedEffect(owner, intro, lib.ready, lib.open, lib.seconds, lib.current.id, lib.locked, lib.rotation, lib.filter) {
+        if (intro || !lib.ready || lib.open || lib.locked || !lib.rotation || lib.seconds <= 0) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 delay(lib.seconds * 1000L)
@@ -132,7 +131,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
         popup = ""
     }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF090B0E)).safeDrawingPadding().imePadding()
+    Column(Modifier.fillMaxSize().background(if (androidx.compose.foundation.isSystemInDarkTheme()) Color.Black else Color(0xFF090B0E)).safeDrawingPadding().imePadding()
         .padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = close) { Icon(Icons.Default.Close,"Close presets",tint = Color.White) }
@@ -142,7 +141,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                     Icon(Icons.Default.Add,null)
                     Text("Import")
                 }
-                DropdownMenu(expanded = popup == "import", onDismissRequest = { popup = "" }) {
+                DropdownMenu(expanded = popup == "import", onDismissRequest = { popup = "" }, containerColor = tile) {
                     DropdownMenuItem(text = { Text("Choose presets or ZIP") }, onClick = { popup = ""; files() })
                     DropdownMenuItem(text = { Text("Import folder") }, onClick = { popup = ""; folder() })
                 }
@@ -169,7 +168,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                     },Modifier.weight(1f,false),color = mint,maxLines = 1,overflow = TextOverflow.Ellipsis)
                     Icon(Icons.Default.ArrowDropDown,"Browse categories", tint = mint)
                 }
-                DropdownMenu(expanded = popup == "category", onDismissRequest = { popup = "" }) {
+                DropdownMenu(expanded = popup == "category", onDismissRequest = { popup = "" }, containerColor = tile) {
                     for (category in presetCategories) {
                         DropdownMenuItem(
                             text = { Text(category) },
@@ -187,7 +186,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                 IconButton(onClick = { popup = "sort" },enabled = lib.filter != "Recents") {
                     Icon(Icons.Default.Sort,"Sort",tint = ash)
                 }
-                DropdownMenu(expanded = popup == "sort",onDismissRequest = { popup = "" }) {
+                DropdownMenu(expanded = popup == "sort",onDismissRequest = { popup = "" }, containerColor = tile) {
                     for (order in listOf("Name","Author","Newest")) DropdownMenuItem(
                         text = { Text(if (order == "Newest") "Import date" else order) },
                         onClick = { lib.sort = order; lib.settings(); popup = "" })
@@ -231,7 +230,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                     }
                     Box {
                         IconButton(onClick = { popup = item.id }) { Icon(Icons.Default.MoreVert,"Options",tint = ash) }
-                        DropdownMenu(expanded = popup == item.id,onDismissRequest = { popup = "" }) {
+                        DropdownMenu(expanded = popup == item.id,onDismissRequest = { popup = "" }, containerColor = tile) {
                             DropdownMenuItem(text = { Text("Select") },onClick = { toggle(item.id); popup = "" })
                             DropdownMenuItem(text = { Text("Add to collection") },onClick = { action(item,"Collection") })
                             if (item.file != null) DropdownMenuItem(text = { Text("Rename") },onClick = { action(item,"Rename") })
@@ -260,35 +259,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                     onClick = { edit = "Delete" }) { Text("Delete imports",color = Color(0xFFFF9589)) }
             }
         } else {
-            var flash by remember { mutableStateOf<Int?>(null) }
-            LaunchedEffect(flash) {
-                if (flash != null) {
-                    delay(950)
-                    flash = null
-                }
-            }
-            val timerLabel = if (lib.seconds == 0) "Off" else "${lib.seconds}s"
             Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                IconToggleButton(
-                    checked = lib.shuffle,
-                    onCheckedChange = { lib.shuffle = it; lib.settings() },
-                    modifier = Modifier.align(Alignment.CenterStart)
-                ) {
-                    Icon(Icons.Default.Shuffle, "Shuffle", tint = if (lib.shuffle) mint else ash)
-                }
-                Box(Modifier.align(Alignment.Center)) {
-                    IconButton(onClick = {
-                        lib.cycleTimer()
-                        flash = lib.seconds
-                    }) {
-                        Icon(Icons.Default.Timer, "Preset timer, $timerLabel. Tap to cycle",
-                            tint = if (lib.seconds > 0) mint else ash)
-                    }
-                    if (flash != null) {
-                        Text(timerLabel, Modifier.align(Alignment.CenterStart).offset(x = (-27).dp),
-                            fontSize = 12.sp, color = if (lib.seconds > 0) mint else ash)
-                    }
-                }
                 Button(modifier = Modifier.align(Alignment.CenterEnd), enabled = results.any { !it.failed }, onClick = {
                     val playable = results.filterNot { it.failed }
                     lib.select(if (lib.shuffle) playable.random() else playable.first())
@@ -301,7 +272,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
     if (edit.isNotEmpty()) {
         val count = selectedItems.count { it.file != null }
         fun dismiss() { edit = ""; selected = emptySet() }
-        AlertDialog(onDismissRequest = { dismiss() },
+        AlertDialog(onDismissRequest = { dismiss() }, containerColor = tile,
             title = { Text(when(edit) {
                 "Delete" -> "Delete $count imported presets?"
                 "Rename" -> "Rename preset"
@@ -331,4 +302,29 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                 }) { Text(if (edit == "Delete") "Delete" else "Save") }
             })
     }
+}
+
+
+@Composable
+internal fun PresetPlaybackSettings(lib: PresetLibrary) {
+    var flash by remember { mutableStateOf(false) }
+    LaunchedEffect(flash, lib.seconds) {
+        if (flash) { delay(950); flash = false }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically) {
+        IconToggleButton(checked = lib.shuffle, onCheckedChange = { lib.shuffle = it; lib.settings() }) {
+            Icon(Icons.Default.Shuffle, "Shuffle", tint = if (lib.shuffle) mint else ash)
+        }
+        IconToggleButton(checked = lib.rotation, onCheckedChange = { lib.rotation = it; lib.settings() }) {
+            Icon(Icons.Default.Repeat, "Automatic rotation", tint = if (lib.rotation) mint else ash)
+        }
+        IconButton(onClick = { lib.cycleTimer(); flash = true }) {
+            Icon(Icons.Default.Timer, "Timer ${lib.seconds}s", tint = if (lib.seconds > 0) mint else ash)
+        }
+        IconToggleButton(checked = lib.locked, onCheckedChange = { lib.locked = it; lib.settings() }) {
+            Icon(if (lib.locked) Icons.Default.Lock else Icons.Default.LockOpen, "Preset lock", tint = if (lib.locked) mint else ash)
+        }
+    }
+    if (flash) Text(if (lib.seconds == 0) "Timer off" else "${lib.seconds}s", color = mint, fontSize = 12.sp)
 }

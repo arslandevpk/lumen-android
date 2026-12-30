@@ -40,6 +40,9 @@ enum class VizMode(val label: String) {
     SYNTHWAVE_HORIZON("Synthwave Horizon"), PARTICLE_OCEAN("Particle Ocean"),
     HYPERSPACE("Hyperspace"), HYPER_K("Hyper K");
 
+    // Temporarily disabled presets retain their IDs and renderer implementations.
+    val isEnabled: Boolean get() = this != RIBBON && this != PRISM
+
     val usesVeloRenderer: Boolean
         get() = when (this) {
             STARFIELD, SLIPSTREAM, ODYSSEY, ELECTRIC_IRIS, AUDIO_WEB,

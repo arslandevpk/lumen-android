@@ -41,9 +41,12 @@ internal object LumenCapture {
                 configuration = Configuration(sessionReplayConfiguration = SessionReplayConfiguration()),
                 context = app,
             )
-            started = Logger.sessionUrl != null
+            // Successful SDK startup is independent of session URL availability.
+            started = true
         }.onFailure { Log.w("LumenCapture", "Bitdrift initialization unavailable") }
     }
+
+    fun isBitdriftStarted(): Boolean = started
 
     fun sessionUrl(): String? = runCatching { Logger.sessionUrl }.getOrNull()
 

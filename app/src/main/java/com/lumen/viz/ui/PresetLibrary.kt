@@ -19,17 +19,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal val presetCategories = listOf("All", "Lumen", "Milk", "Vulkan", "Imported", "Favourites", "Recents")
+internal val presetCategories = listOf("All", "Lumen", "Lumen 3D", "Milk", "Vulkan", "Imported", "Favourites", "Recents")
 
 internal data class Entry(
     val id: String, val name: String, val mode: VizMode, val file: File? = null,
     val added: Long = 0, val textures: String = "", val author: String = "", val favourite: Boolean = false,
-    val played: Long = 0, val failed: Boolean = false, val groups: Set<String> = emptySet()
+    val played: Long = 0, val failed: Boolean = false, val groups: Set<String> = emptySet(),
+    val asset: String? = if (mode == VizMode.REFLECTIONS && file == null) "reflections-on-black-tiles.milk" else null
 ) {
     val category get() = when {
         file != null -> "Imported"
         mode == VizMode.REFLECTIONS -> "Milk"
         mode.usesVulkanRenderer -> "Vulkan"
+        mode.usesVeloRenderer -> "Lumen 3D"
         else -> "Lumen"
     }
 
@@ -44,7 +46,23 @@ internal data class Entry(
 internal class PresetLibrary(private val app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("preset-library", 0)
     private val dir = File(app.filesDir, "milk")
-    private val stock = VizMode.entries.map { Entry(it.name, it.label, it) }
+    private val stock = VizMode.entries.filter { it.isEnabled }.map { Entry(it.name, it.label, it) } + listOf(
+        Entry("MILK_A_MATTER_OF_TASTE", "A Matter Of Taste", VizMode.REFLECTIONS, asset = "milk_a_matter_of_taste.milk"),
+        Entry("MILK_AIRHANDLER_KALI_MIX", "Airhandler (Kali Mix)", VizMode.REFLECTIONS, asset = "milk_airhandler_kali_mix.milk"),
+        Entry("MILK_CONFETTI_KALEIDOSCOPE_MIX", "Confetti (Kaleidoscope Mix)", VizMode.REFLECTIONS, asset = "milk_confetti_kaleidoscope_mix.milk"),
+        Entry("MILK_FURIOUS_SPIRALS_BLUR_AND_GLOW_MIX", "Furious Spirals (Blur and Glow Mix)", VizMode.REFLECTIONS, asset = "milk_furious_spirals_blur_and_glow_mix.milk"),
+        Entry("MILK_GEISS_KALEIDOSCOPE_1", "Geiss - Kaleidoscope 1", VizMode.REFLECTIONS, asset = "milk_geiss_kaleidoscope_1.milk"),
+        Entry("MILK_HIGH_ENERGY", "High Energy", VizMode.REFLECTIONS, asset = "milk_high_energy.milk"),
+        Entry("MILK_HYPERION_LSB_MIX", "Hyperion (LSB mix)", VizMode.REFLECTIONS, asset = "milk_hyperion_lsb_mix.milk"),
+        Entry("MILK_HYPERSPACE_FROZEN_RAPTURE_MIX", "Hyperspace (Frozen Rapture Mix)", VizMode.REFLECTIONS, asset = "milk_hyperspace_frozen_rapture_mix.milk"),
+        Entry("MILK_HYPERSPACE_HYPER_SPEED_MIX", "Hyperspace (Hyper Speed Mix)", VizMode.REFLECTIONS, asset = "milk_hyperspace_hyper_speed_mix.milk"),
+        Entry("MILK_HYPERSPACE_ORIGINAL", "Hyperspace (Original)", VizMode.REFLECTIONS, asset = "milk_hyperspace_original.milk"),
+        Entry("MILK_HYPERSPACE_KALEIDOSCOPE", "Hyperspace - kaleidoscope", VizMode.REFLECTIONS, asset = "milk_hyperspace_kaleidoscope.milk"),
+        Entry("MILK_LUMEN_LIGHTS", "Lumen Lights", VizMode.REFLECTIONS, asset = "milk_lumen_lights.milk"),
+        Entry("MILK_MODERN_TWIST", "Modern Twist", VizMode.REFLECTIONS, asset = "milk_modern_twist.milk"),
+        Entry("MILK_SMOOTH_HYPNOTIC", "Smooth Hypnotic", VizMode.REFLECTIONS, asset = "milk_smooth_hypnotic.milk"),
+        Entry("MILK_TILING_HYPERION_MIX", "Tiling (Hyperion Mix)", VizMode.REFLECTIONS, asset = "milk_tiling_hyperion_mix.milk"),
+    )
     private fun metadata(item: Entry) = item.copy(
         favourite = prefs.getBoolean("fav."+item.id, false),
         played = prefs.getLong("time."+item.id, 0),
@@ -60,13 +78,15 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
     var busy by mutableStateOf(false)
     var report by mutableStateOf("")
     var filter by mutableStateOf(when (val saved = prefs.getString("filter", "All").orEmpty()) {
-        "Velo" -> "Lumen"
+        "Velo" -> "Lumen 3D"
         "MilkDrop" -> "Milk"
         "Recent" -> "Recents"
         else -> if (saved in presetCategories || saved.startsWith("#")) saved else "All"
     })
     var sort by mutableStateOf(prefs.getString("sort","Name") ?: "Name")
     var shuffle by mutableStateOf(prefs.getBoolean("shuffle",false))
+    var locked by mutableStateOf(prefs.getBoolean("locked", false))
+    var rotation by mutableStateOf(prefs.getBoolean("rotation", true))
     private val intervals = listOf(0, 5, 15, 20, 30, 40, 60)
     var seconds by mutableIntStateOf(prefs.getInt("seconds", 0).takeIf { it in intervals } ?: 0)
         private set
@@ -106,7 +126,7 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
             "category" to if (filter.startsWith("#")) "collection" else filter,
             "sort_order" to sort, "shuffle" to shuffle.toString(), "interval_s" to seconds))
         prefs.edit().putString("filter",filter).putString("sort",sort)
-            .putBoolean("shuffle",shuffle).putInt("seconds",seconds).apply()
+            .putBoolean("locked",locked).putBoolean("rotation",rotation).putBoolean("shuffle",shuffle).putInt("seconds",seconds).apply()
     }
 
     private fun replace(e: Entry) {
@@ -153,10 +173,11 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
     }
 
     fun select(e: Entry) {
+        if (!e.mode.isEnabled) return
         if (e.id != current.id) {
             current = e
             DiagnosticsSession.event("preset_changed", mapOf(
-                "preset" to if (e.file == null) e.mode.name else "IMPORTED_MILK",
+                "preset" to if (e.file == null) e.id else "IMPORTED_MILK",
                 "renderer" to e.engine))
         }
         if (e.file == null && e.mode != VizMode.REFLECTIONS) loaded(e.id, false)
@@ -203,24 +224,15 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
         }
     }
 
-    private val back = kotlin.collections.ArrayDeque<String>()
     fun step(delta: Int, automatic: Boolean = false) {
-        val queue = list().filterNot { it.failed }
+        if (locked || (automatic && !rotation)) return
+        val queue = list().filter { !it.failed && it.mode.isEnabled }
+        if (queue.isEmpty()) return
         val index = queue.indexOfFirst { it.id == current.id }
-        val choices = queue.filterNot { it.id == current.id }
-        if (choices.isEmpty()) {
-            if (!automatic) toast("No other playable presets in "+filter)
-            return
-        }
         val target = when {
-            shuffle && delta < 0 -> back.removeLastOrNull()?.let { id -> choices.find { it.id == id } } ?: choices.random()
-            shuffle -> choices.random()
+            shuffle -> queue.random()
             index < 0 -> if (delta > 0) queue.first() else queue.last()
-            else -> queue[(index+delta+queue.size)%queue.size]
-        }
-        if (shuffle && delta > 0) {
-            if (back.size >= 100) back.removeFirst()
-            back.addLast(current.id)
+            else -> queue[(index + delta + queue.size) % queue.size]
         }
         LumenCapture.event("rotation_step", mapOf(
             "trigger" to if (automatic) "timer" else if (delta < 0) "previous" else "next",
@@ -268,7 +280,9 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
             val errors = mutableListOf<String>()
             try {
                 withContext(Dispatchers.IO) {
-                    val bundled = app.assets.open("reflections-on-black-tiles.milk").use { MilkImport.id(it.readBytes()) }
+                    val bundled = stock.mapNotNull { it.asset }.map { path ->
+                        app.assets.open(path).use { MilkImport.id(it.readBytes()) }
+                    }.toSet()
                     val uris = tree?.let(::folder) ?: files
                     require(uris.size <= 1000) { "Select up to 1,000 presets per import" }
                     var attempted = 0
@@ -292,7 +306,7 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
                             val tex = MilkImport.inspect(bytes)
                             val id = MilkImport.id(bytes)
                             val dest = File(dir,"$id.milk")
-                            if (dest.exists() || id == bundled) { duplicate++; return }
+                            if (dest.exists() || id in bundled) { duplicate++; return }
                             val title = name.dropLast(5).trim().take(150).ifBlank { "Untitled" }
                             val temp = File.createTempFile("new",".tmp",dir)
                             try {
@@ -374,7 +388,7 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
         viewModelScope.launch {
             try {
                 val share = withContext(Dispatchers.IO) {
-                    val input = item.file?.inputStream() ?: app.assets.open("reflections-on-black-tiles.milk")
+                    val input = item.file?.inputStream() ?: app.assets.open(requireNotNull(item.asset))
                     input.use { src ->
                         if (uri != null) {
                             requireNotNull(resolver.openOutputStream(uri,"wt")).use { src.copyTo(it) }

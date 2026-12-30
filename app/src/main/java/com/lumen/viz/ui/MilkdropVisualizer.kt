@@ -30,11 +30,11 @@ private const val MILKDROP_FPS = 120f
 private const val MILKDROP_FRAME_NS = 1_000_000_000L / 120
 
 @Composable
-internal fun MilkdropVisualizer(audio: MilkdropAudio?, modifier: Modifier, imported: File?, onLoaded: (Boolean) -> Unit) {
+internal fun MilkdropVisualizer(audio: MilkdropAudio?, modifier: Modifier, entry: Entry, onLoaded: (Boolean) -> Unit) {
     var failed by remember { mutableStateOf(false) }
     Box(modifier, contentAlignment = Alignment.Center) {
         AndroidView(
-            factory = { context -> MilkdropView(context, imported) { failed = it; onLoaded(it) } },
+            factory = { context -> MilkdropView(context, entry) { failed = it; onLoaded(it) } },
             modifier = Modifier.fillMaxSize(),
             update = { it.submit(audio) },
         )
@@ -42,19 +42,16 @@ internal fun MilkdropVisualizer(audio: MilkdropAudio?, modifier: Modifier, impor
     }
 }
 
-private class MilkdropView(context: Context, imported: File?, private val onFailure: (Boolean) -> Unit) : GLSurfaceView(context), DefaultLifecycleObserver {
-    private val presetTag = if (imported == null) "REFLECTIONS" else "IMPORTED_MILK"
+private class MilkdropView(context: Context, entry: Entry, private val onFailure: (Boolean) -> Unit) : GLSurfaceView(context), DefaultLifecycleObserver {
+    private val bundledAsset = entry.asset
+    private val presetTag = if (entry.file == null) entry.id else "IMPORTED_MILK"
     private val pendingAudio = AtomicReference<MilkdropAudio?>(null)
     private val renderer = MilkdropRenderer()
     private var owner: LifecycleOwner? = null
     private var nextFrameNs = 0L
 
     init {
-        val preset = imported ?: File(context.cacheDir, "reflections-on-black-tiles.milk")
-        if (imported == null) context.assets.open(preset.name).use { input ->
-            preset.outputStream().use { output -> input.copyTo(output) }
-        }
-        renderer.presetPath = preset.absolutePath
+        renderer.presetPath = entry.file?.absolutePath
         setEGLContextClientVersion(3)
         setRenderer(renderer)
         renderMode = RENDERMODE_WHEN_DIRTY
@@ -109,7 +106,7 @@ private class MilkdropView(context: Context, imported: File?, private val onFail
     }
 
     private inner class MilkdropRenderer : GLSurfaceView.Renderer {
-        lateinit var presetPath: String
+        var presetPath: String? = null
         private var handle = 0L
         private var rendered = false
         private var lastAudio: MilkdropAudio? = null
@@ -122,7 +119,18 @@ private class MilkdropView(context: Context, imported: File?, private val onFail
 
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             handle = try {
-                MilkdropNative.create(presetPath)
+                val path = presetPath ?: run {
+                    val asset = requireNotNull(bundledAsset)
+                    val preset = File(context.cacheDir, asset)
+                    context.assets.open(asset).use { input ->
+                        preset.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    preset.absolutePath
+                }
+                MilkdropNative.create(path)
+            } catch (e: java.io.IOException) {
+                android.util.Log.e("LumenMilkdrop", "Unable to prepare $presetTag", e)
+                0L
             } catch (e: LinkageError) {
                 android.util.Log.e("LumenMilkdrop", "Native renderer unavailable", e)
                 0L
@@ -225,7 +233,7 @@ private class MilkdropView(context: Context, imported: File?, private val onFail
             }
             if (!rendered) {
                 rendered = true
-                android.util.Log.i("LumenMilkdrop", "Reflections rendered its first frame")
+                android.util.Log.i("LumenMilkdrop", "$presetTag rendered its first frame")
             }
         }
 

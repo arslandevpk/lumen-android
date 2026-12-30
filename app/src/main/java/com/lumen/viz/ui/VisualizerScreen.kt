@@ -73,7 +73,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -102,13 +101,13 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val BG = Color.Black
-private val SURFACE = Color(0xFA101216)
+private val SURFACE: Color @Composable get() = if (androidx.compose.foundation.isSystemInDarkTheme()) Color.Black else Color(0xFA101216)
 private val FG = Color(0xFFFFFFFF)
 private val MUTED = Color(0xFFA6ADB9)
 private val SUBTLE = Color(0xFF89929E)
 private val ACCENT = Color(0xFF78E9CA)
 private val DANGER = Color(0xFFFF6B5A)
-private val BORDER = Color(0x1EFFFFFF)
+private val BORDER: Color @Composable get() = if (androidx.compose.foundation.isSystemInDarkTheme()) Color(0x55FFFFFF) else Color(0x1EFFFFFF)
 
 private val DISPLAY = FontFamily.Serif
 private val BODY = FontFamily.SansSerif
@@ -141,7 +140,7 @@ fun VisualizerScreen(
     val library: PresetLibrary = androidx.lifecycle.viewmodel.compose.viewModel()
     val active = library.current
     val mode = active.mode
-    val presetTag = if (active.file == null) mode.name else "IMPORTED_MILK"
+    val presetTag = if (active.file == null) active.id else "IMPORTED_MILK"
     val currentTag by rememberUpdatedState(presetTag)
     val vulkanAudioBridge = remember { VulkanAudioBridge() }
     var vulkanError by remember { mutableStateOf<String?>(null) }
@@ -309,16 +308,12 @@ fun VisualizerScreen(
                 })
             }
     ) {
-        // Windowed view is zoomed out; fullscreen fills the screen.
-        val visualizerModifier = Modifier.fillMaxSize().graphicsLayer {
-            val z = if (fullscreen) 1f else 0.82f
-            scaleX = z
-            scaleY = z
-        }
+        // Render at the available viewport size in both display modes.
+        val visualizerModifier = Modifier.fillMaxSize()
         when {
             intro -> LumenIntro(introElapsedMs, Modifier.fillMaxSize())
             mode == VizMode.REFLECTIONS -> androidx.compose.runtime.key(active.id) {
-                MilkdropVisualizer(frame.milkdropAudio, visualizerModifier, active.file) {
+                MilkdropVisualizer(frame.milkdropAudio, visualizerModifier, active) {
                     library.loaded(active.id, it)
                 }
             }
@@ -355,9 +350,7 @@ fun VisualizerScreen(
             enter = fadeIn(), exit = fadeOut(),
         ) {
             Column(Modifier.statusBarsPadding().padding(16.dp).clip(RoundedCornerShape(16.dp))
-                .background(SURFACE.copy(alpha = .82f)).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Text("Lumen", color = FG, fontFamily = DISPLAY, fontWeight = FontWeight.Medium,
-                    fontSize = 20.sp, letterSpacing = (-0.6).sp)
+                .background(SURFACE).border(1.dp, BORDER, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text(
                     when (selected) {
                         AudioSource.MIC -> "Microphone"
@@ -384,7 +377,7 @@ fun VisualizerScreen(
                     .padding(top = 48.dp, start = 12.dp, end = 12.dp, bottom = 12.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(SURFACE)
-                    .border(1.dp, BORDER, RoundedCornerShape(24.dp))
+                    .border(1.dp, Brush.verticalGradient(listOf(BORDER, Color(0x12FFFFFF), BORDER)), RoundedCornerShape(24.dp))
                     .pointerInput(Unit) { detectTapGestures { } }
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -430,7 +423,7 @@ fun VisualizerScreen(
                         if (playing) "Pause" else "Play",
                         enabled = selected == AudioSource.FILE && fileName != null,
                     ) { onPlayPause() }
-                    IconButton(Icons.Filled.Tune, "FFT size") { showFft = true }
+                    IconButton(Icons.Filled.Tune, "Settings") { showFft = true }
                 }
 
                 PresetControls(library)
@@ -474,7 +467,7 @@ fun VisualizerScreen(
                 }
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    horizontalArrangement = Arrangement.Center) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Themes.all.forEach { t ->
@@ -490,8 +483,8 @@ fun VisualizerScreen(
                             )
                         }
                         Box(
-                            Modifier.size(28.dp).clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(Color(lowC), Color(midC), Color(highC))))
+                            Modifier.size(36.dp).clip(CircleShape)
+                                .background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
                                 .border(if (themeId == "custom") 2.dp else 1.dp,
                                     if (themeId == "custom") FG else Color(0x33FFFFFF), CircleShape)
                                 .clickable(
@@ -503,6 +496,8 @@ fun VisualizerScreen(
                                 }
                         )
                     }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Slider(
                             value = sensitivityStep.toFloat(),
@@ -518,10 +513,11 @@ fun VisualizerScreen(
                                         "appliedGain" to AudioResponse.gain(step.toFloat()).toString(),
                                         "units" to "AudioResponse gain multiplier",
                                     ))
-                                    sliderView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    sliderView.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.LONG_PRESS)
                                 }
                             },
                             onValueChangeFinished = {
+                                sliderView.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS)
                                 LumenCapture.event("sensitivity_changed", mapOf(
                                     "step" to sensitivityStep.toString(),
                                     "gain_x100" to (sensNow * 100).toInt().toString()))
@@ -552,8 +548,8 @@ fun VisualizerScreen(
                 modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp)
                     .semantics { stateDescription = if (recording) "Recording" else "Not recording" }
                     .clip(RoundedCornerShape(16.dp))
-                    .background(if (recording) Color(0xFF183D35) else SURFACE.copy(alpha = .94f))
-                    .border(1.dp, if (recording) ACCENT else Color.Transparent, RoundedCornerShape(16.dp)),
+                    .background(if (recording) Color(0xFF183D35) else SURFACE)
+                    .border(1.dp, if (recording) ACCENT else BORDER, RoundedCornerShape(16.dp)),
             ) {
                 Text("Logcat", color = if (recording) ACCENT else MUTED, fontSize = 13.sp)
             }
@@ -648,11 +644,11 @@ fun VisualizerScreen(
                         }
                         androidx.compose.material3.HorizontalDivider(color = BORDER)
                         Text("Bitdrift", color = FG, fontSize = 15.sp)
-                        Text("Mark a problem while it happens. No screen recording required.",
+                        Text("Bitdrift captures automatically while Lumen runs. Mark an issue to highlight a problem.",
                             color = MUTED, fontSize = 12.sp)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             TextButton(onClick = {
-                                val available = LumenCapture.sessionUrl() != null
+                                val available = LumenCapture.isBitdriftStarted()
                                 LumenCapture.event("lumen_issue_marker", mapOf(
                                     "fft_requested" to fftSize.toString(),
                                     "gain_x100" to (sensNow * 100).toInt().toString(),
@@ -693,6 +689,7 @@ fun VisualizerScreen(
         if (confirmExynosHdr) {
             AlertDialog(
                 onDismissRequest = { confirmExynosHdr = false },
+                containerColor = SURFACE,
                 title = { Text("Enable HDR?") },
                 text = { Text("HDR output has caused flashing on some Exynos phones.") },
                 confirmButton = {
@@ -723,7 +720,7 @@ fun VisualizerScreen(
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("FFT size", color = FG, fontFamily = BODY)
+                        Text("Settings", color = FG, fontFamily = BODY)
                         val labelColor = if (hdrEnabled && hdrWideGamut) {
                             Color(0f, 0.85f, 0.72f, colorSpace = androidx.compose.ui.graphics.colorspace.ColorSpaces.DisplayP3)
                         } else if (hdrEnabled) ACCENT else Color.White
@@ -740,6 +737,8 @@ fun VisualizerScreen(
                 },
                 text = {
                     Column {
+                        PresetPlaybackSettings(library)
+                        Text("FFT size", color = FG, fontFamily = BODY)
                         if (hdrEnabled) {
                             Text("Glow", color = FG, fontFamily = BODY)
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
