@@ -1,18 +1,19 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(LumenMilkdrop LANGUAGES C CXX)
 
-include(FetchContent)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(ENABLE_SYSTEM_PROJECTM_EVAL OFF CACHE BOOL "" FORCE)
 set(ENABLE_PLAYLIST OFF CACHE BOOL "" FORCE)
 set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(projectm_upstream
-    GIT_REPOSITORY https://github.com/projectM-visualizer/projectm.git
-    GIT_TAG v4.1.8
-    GIT_SHALLOW TRUE
-    GIT_SUBMODULES_RECURSE TRUE
+# Keep the existing projectM binary directory and all engine options.
+if(DEFINED ENV{LUMEN_CCACHE} AND EXISTS "$ENV{LUMEN_CCACHE}")
+    set(CMAKE_C_COMPILER_LAUNCHER "$ENV{LUMEN_CCACHE}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "$ENV{LUMEN_CCACHE}")
+endif()
+add_subdirectory(
+    ../../../../third_party/projectM
+    ${CMAKE_BINARY_DIR}/_deps/projectm_upstream-build
 )
-FetchContent_MakeAvailable(projectm_upstream)
 
 add_library(lumen_milkdrop SHARED MilkdropBridge.cpp)
 # System.loadLibrary uses this name in every build variant.
