@@ -134,6 +134,49 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val trackPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        DiagnosticsSession.event("permission_result", mapOf("source" to "FILE", "granted" to allowed.toString()))
+        if (allowed) showTracks() else filePicker.launch(arrayOf("audio/*"))
+    }
+
+    private fun chooseTrack() {
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+            else Manifest.permission.READ_EXTERNAL_STORAGE
+        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) showTracks()
+        else if (getPreferences(MODE_PRIVATE).getBoolean("trackAsked", false) &&
+            !shouldShowRequestPermissionRationale(permission)) filePicker.launch(arrayOf("audio/*"))
+        else {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("trackAsked", true).apply()
+            trackPermission.launch(permission)
+        }
+    }
+
+    private fun showTracks() {
+        val media = android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        kotlin.concurrent.thread(name = "LumenTracks") {
+            val tracks = runCatching {
+                contentResolver.query(media, arrayOf("_id", "_display_name"), "is_music != 0", null,
+                    "_display_name COLLATE NOCASE ASC")?.use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add((cursor.getString(1) ?: "Track") to
+                            android.content.ContentUris.withAppendedId(media, cursor.getLong(0)))
+                    }
+                }
+            }.getOrNull().orEmpty()
+            runOnUiThread {
+                if (isDestroyed || isFinishing || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return@runOnUiThread
+                if (tracks.isEmpty()) filePicker.launch(arrayOf("audio/*"))
+                else android.app.AlertDialog.Builder(this).setTitle("Tracks")
+                    .setItems(tracks.map { it.first }.toTypedArray()) { _, i ->
+                        LumenCapture.event("audio_file_selected")
+                        openAudioFile(tracks[i].second)
+                    }
+                    .setNeutralButton("Browse files") { _, _ -> filePicker.launch(arrayOf("audio/*")) }
+                    .setNegativeButton("Cancel", null).show()
+            }
+        }
+    }
+
     internal fun openAudioFile(uri: Uri) {
         stopInternalCapture()
         fileUri = uri
@@ -558,7 +601,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         when (src) {
-            AudioSource.FILE -> filePicker.launch(arrayOf("audio/*"))
+            AudioSource.FILE -> chooseTrack()
             AudioSource.INTERNAL -> {
                 CaptureDiagnostics.info("InternalCapture", "Internal audio capture requested")
                 val startInternal = {

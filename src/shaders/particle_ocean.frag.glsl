@@ -5,7 +5,16 @@ layout(location = 0) out vec4 fragColor;
 
 layout(push_constant) uniform PushConstants {
     vec4 u_Params; // Beat, gain, intensity, elapsed seconds
+    uint mixLow, mixHigh;
 };
+vec3 paletteLight(vec3 c) {
+    if(mixLow == 0u) return c;
+    float value=max(c.r,max(c.g,c.b));
+    vec3 a=unpackUnorm4x8(mixLow).bgr;
+    vec3 b=unpackUnorm4x8(mixHigh).bgr;
+    return value*mix(a,b,smoothstep(.04,.9,value));
+}
+
 
 layout(set = 0, binding = 0) readonly buffer SpectrumBuffer {
     float u_Spectrum[128];
@@ -27,5 +36,5 @@ void main() {
         vec3 tint = mix(vec3(0.1, 0.9, 1.0), vec3(1.0, 0.75, 0.2), seed * depth);
         color += tint * light * (0.4 + energy + 0.5 * clamp(u_Params.z, 0.0, 1.0));
     }
-    fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+    fragColor = vec4(paletteLight(clamp(color, 0.0, 1.0)), 1.0);
 }

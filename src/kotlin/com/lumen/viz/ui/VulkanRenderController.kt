@@ -1,5 +1,7 @@
 package com.lumen.viz.ui
 
+import androidx.compose.ui.graphics.toArgb
+
 import android.content.Context
 import android.content.res.AssetManager
 import android.os.Handler
@@ -677,6 +679,8 @@ class VulkanRenderController(
         val audioFrame = audioBridge.consumeForFrame(timestamp)
         if (released.get() || callbackEpoch != teardownEpoch.get()) return
         try {
+            val mix = RenderMix.current
+            VulkanNative.setMix(handle, mix?.stops?.first()?.toArgb() ?: 0, mix?.stops?.last()?.toArgb() ?: 0)
             VulkanNative.render(
                 handle = handle,
                 monoPcm = audioFrame.pcm,

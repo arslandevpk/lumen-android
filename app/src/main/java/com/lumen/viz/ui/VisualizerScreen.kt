@@ -309,6 +309,9 @@ fun VisualizerScreen(
             }
     ) {
         // Render at the available viewport size in both display modes.
+        androidx.compose.runtime.SideEffect {
+            RenderMix.current = theme.takeIf { !mode.usesVeloRenderer && it in Themes.mixes }
+        }
         val visualizerModifier = Modifier.fillMaxSize()
         when {
             intro -> LumenIntro(introElapsedMs, Modifier.fillMaxSize())
@@ -349,13 +352,14 @@ fun VisualizerScreen(
             modifier = Modifier.align(Alignment.TopStart),
             enter = fadeIn(), exit = fadeOut(),
         ) {
-            Column(Modifier.statusBarsPadding().padding(16.dp).clip(RoundedCornerShape(16.dp))
-                .background(SURFACE).border(1.dp, BORDER, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Box(Modifier.statusBarsPadding().padding(16.dp).size(104.dp, 36.dp)
+                .clip(RoundedCornerShape(16.dp)).background(SURFACE)
+                .border(1.dp, BORDER, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
                 Text(
                     when (selected) {
-                        AudioSource.MIC -> "Microphone"
+                        AudioSource.MIC -> "Mic"
                         AudioSource.FILE -> "Track"
-                        AudioSource.INTERNAL -> "Internal audio"
+                        AudioSource.INTERNAL -> "Internal"
                         AudioSource.DEMO -> "Idle"
                     },
                     color = MUTED, fontFamily = BODY, fontSize = 12.sp,
@@ -428,7 +432,7 @@ fun VisualizerScreen(
 
                 PresetControls(library)
 
-                if (themeId == "custom" && wheelOpen) {
+                if (!mode.usesVeloRenderer && themeId == "custom" && wheelOpen) {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ColorWheel(
@@ -466,39 +470,32 @@ fun VisualizerScreen(
                     }
                 }
 
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val enabled = !mode.usesVeloRenderer
+                    val diameter = ((maxWidth - 27.dp) / 10f).coerceAtMost(36.dp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically) {
-                        Themes.all.forEach { t ->
-                            Box(
-                                Modifier.size(28.dp).clip(CircleShape).background(t.stops[1])
-                                    .border(if (themeId == t.id) 2.dp else 1.dp,
-                                        if (themeId == t.id) FG else Color(0x33FFFFFF), CircleShape)
-                                    .clickable(role = Role.Button, onClickLabel = t.name) {
-                                        themeId = t.id
-                                        wheelOpen = false
-                                        DiagnosticsSession.event("theme_changed", mapOf("theme" to t.id))
-                                    }
-                            )
+                        (Themes.all + listOf<VizTheme?>(null)).forEach { t ->
+                            val id = t?.id ?: "custom"
+                            val chosen = enabled && themeId == id
+                            val paint = when {
+                                !enabled -> Brush.horizontalGradient(listOf(Color.DarkGray, Color.DarkGray))
+                                t == null -> Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red))
+                                t in Themes.mixes -> Brush.linearGradient(listOf(t.stops.first(), t.stops.last()))
+                                else -> Brush.linearGradient(listOf(t.stops[1], t.stops[1]))
+                            }
+                            Box(Modifier.size(diameter).clip(CircleShape).background(paint)
+                                .border(if (chosen) 2.dp else 1.dp, if (chosen) FG else Color(0x33FFFFFF), CircleShape)
+                                .clickable(enabled = enabled, role = Role.Button, onClickLabel = t?.name ?: "Colour wheel") {
+                                    wheelOpen = t == null && (themeId != id || !wheelOpen)
+                                    themeId = id
+                                    DiagnosticsSession.event("theme_changed", mapOf("theme" to id))
+                                })
                         }
-                        Box(
-                            Modifier.size(36.dp).clip(CircleShape)
-                                .background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
-                                .border(if (themeId == "custom") 2.dp else 1.dp,
-                                    if (themeId == "custom") FG else Color(0x33FFFFFF), CircleShape)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = if (wheelOpen) "Close colour wheel" else "Open colour wheel",
-                                ) {
-                                    wheelOpen = themeId != "custom" || !wheelOpen
-                                    themeId = "custom"
-                                }
-                        )
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Slider(
                             value = sensitivityStep.toFloat(),
                             onValueChange = { value ->
@@ -526,7 +523,7 @@ fun VisualizerScreen(
                             },
                             valueRange = 0f..AudioResponse.STEPS.toFloat(),
                             steps = AudioResponse.STEPS - 1,
-                            modifier = Modifier.widthIn(min = 112.dp, max = 160.dp)
+                            modifier = Modifier.weight(1f)
                                 .semantics { contentDescription = "Sensitivity" },
                             colors = SliderDefaults.colors(thumbColor = FG, activeTrackColor = ACCENT,
                                 inactiveTrackColor = FG.copy(alpha = 0.12f)),
@@ -543,15 +540,14 @@ fun VisualizerScreen(
         val recording = diagnostics.state == DiagnosticsState.RECORDING
         val saving = diagnostics.state == DiagnosticsState.SAVING
         if (!intro && (showChrome || recording || saving)) {
-            TextButton(
-                onClick = { captureMenu = true },
-                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp)
-                    .semantics { stateDescription = if (recording) "Recording" else "Not recording" }
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(if (recording) Color(0xFF183D35) else SURFACE)
-                    .border(1.dp, if (recording) ACCENT else BORDER, RoundedCornerShape(16.dp)),
-            ) {
-                Text("Logcat", color = if (recording) ACCENT else MUTED, fontSize = 13.sp)
+            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp)
+                .size(104.dp, 36.dp).clip(RoundedCornerShape(16.dp))
+                .background(if (recording) Color(0xFF183D35) else SURFACE)
+                .border(1.dp, if (recording) ACCENT else BORDER, RoundedCornerShape(16.dp))
+                .semantics { stateDescription = if (recording) "Recording" else "Not recording" }
+                .clickable(role = Role.Button) { captureMenu = true },
+                contentAlignment = Alignment.Center) {
+                Text("Logcat", color = if (recording) ACCENT else MUTED, fontFamily = BODY, fontSize = 12.sp)
             }
         }
 
@@ -644,7 +640,7 @@ fun VisualizerScreen(
                         }
                         androidx.compose.material3.HorizontalDivider(color = BORDER)
                         Text("Bitdrift", color = FG, fontSize = 15.sp)
-                        Text("Bitdrift captures automatically while Lumen runs. Mark an issue to highlight a problem.",
+                        Text(LumenCapture.captureStatus,
                             color = MUTED, fontSize = 12.sp)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             TextButton(onClick = {

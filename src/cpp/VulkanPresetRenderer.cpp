@@ -547,7 +547,7 @@ void VulkanPresetRenderer::createGraphicsPipeline() {
   VkPushConstantRange pushRange = {};
   pushRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
   pushRange.offset = 0;
-  pushRange.size = 16;
+  pushRange.size = 24;
 
   VkPipelineLayoutCreateInfo ppci = {};
   ppci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -647,6 +647,7 @@ void VulkanPresetRenderer::recordCommandBuffer(VkCommandBuffer cmd,
   rpBegin.renderArea.extent.height = height_;
   rpBegin.clearValueCount = 1;
   rpBegin.pClearValues = &clearColor;
+  vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 16, 8, mixColors);
   if (hyper()) {
     drawHyper(cmd, rpBegin);
     check(vkEndCommandBuffer(cmd));
@@ -964,4 +965,12 @@ extern "C" JNIEXPORT void JNICALL Java_com_lumen_viz_ui_VulkanNative_destroy(
   auto *r = reinterpret_cast<VulkanPresetRenderer *>(handle);
   r->release();
   delete r;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_lumen_viz_ui_VulkanNative_setMix(
+    JNIEnv *, jobject, jlong handle, jint low, jint high) {
+  if (auto *r = reinterpret_cast<VulkanPresetRenderer *>(handle)) {
+    r->mixColors[0] = static_cast<uint32_t>(low);
+    r->mixColors[1] = static_cast<uint32_t>(high);
+  }
 }

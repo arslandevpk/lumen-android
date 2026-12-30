@@ -38,7 +38,7 @@ fun VisualizerCanvas(frame: Frame, mode: VizMode, theme: VizTheme, modifier: Mod
             VizMode.WAVE -> {
                 val right = frame.rightWave
                 if (right == null) {
-                    drawWave(frame.wave, theme.glow, 0.5f, 1f, frame.intensity)
+                    drawWave(frame.wave, theme.glow, 0.5f, 1f, frame.intensity, theme.takeIf { it in com.lumen.viz.model.Themes.mixes }?.stops)
                 } else {
                     drawWave(frame.wave, theme.stops.first(), 0.25f, 0.5f, frame.intensity)
                     drawWave(right, theme.stops.last(), 0.75f, 0.5f, frame.intensity)
@@ -163,7 +163,7 @@ private fun DrawScope.drawPulse(intensity: Float, theme: VizTheme) {
 }
 
 private fun DrawScope.drawWave(
-    wave: FloatArray, color: Color, center: Float, span: Float, intensity: Float,
+    wave: FloatArray, color: Color, center: Float, span: Float, intensity: Float, stops: List<Color>? = null,
 ) {
     if (wave.size < 2) return
     val path = Path()
@@ -174,7 +174,7 @@ private fun DrawScope.drawWave(
     }
     val lineWidth = min(size.width, size.height) * (0.004f + intensity * 0.009f)
     drawPath(
-        path, color,
+        path, stops?.let { Brush.horizontalGradient(it) } ?: androidx.compose.ui.graphics.SolidColor(color),
         style = Stroke(width = lineWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
     )
 }

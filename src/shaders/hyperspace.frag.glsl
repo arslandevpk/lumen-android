@@ -5,7 +5,16 @@ layout(location=0) out vec4 color;
 layout(binding=2) uniform sampler2D history;
 layout(push_constant) uniform Params {
     float stageId, q1, bass, time;
+    uint mixLow, mixHigh;
 };
+vec3 paletteLight(vec3 c) {
+    if(mixLow == 0u) return c;
+    float value=max(c.r,max(c.g,c.b));
+    vec3 a=unpackUnorm4x8(mixLow).bgr;
+    vec3 b=unpackUnorm4x8(mixHigh).bgr;
+    return value*mix(a,b,smoothstep(.04,.9,value));
+}
+
 vec3 wave() {
     vec3 c = .6 + vec3(.4,.1,.1) *
         (.6*sin(time*vec3(.933,.900,.910)) + .4*sin(time*vec3(1.045,.956,.920)));
@@ -29,7 +38,7 @@ void main() {
             st = .5 + .75*length(px)*vec2(cos(theta),sin(theta))/size;
         }
         vec3 c = texture(history,st).rgb;
-        color = vec4(k ? c : pow(min(2.*c,vec3(1)),vec3(2)),1);
+        color = vec4(paletteLight(k ? c : pow(min(2.*c,vec3(1)),vec3(2))),1);
         return;
     }
     float r = 2.*length(p*size)/length(size);

@@ -154,5 +154,6 @@ internal object VulkanNative {
      */
     external fun destroy(handle: Long)
 
+    external fun setMix(handle: Long, low: Int, high: Int)
     external fun readMetrics(handle: Long, output: FloatArray)
 }

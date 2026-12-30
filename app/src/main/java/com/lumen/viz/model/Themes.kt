@@ -21,7 +21,15 @@ object Themes {
     val moss = VizTheme("moss", "Moss",
         listOf(Color(0xFFE2FF8A), Color(0xFF3EF25A), Color(0xFF00803A)), Color(0xFF6CFF4A))
 
-    val all = listOf(seafoam, ember, ice, mono, moss)
+    private fun pair(id: String, name: String, a: Color, b: Color) =
+        VizTheme(id, name, listOf(a, androidx.compose.ui.graphics.lerp(a,b,.5f), b), b)
+    val mixes = listOf(
+        pair("lagoon", "Mint and violet", Color(0xFF28FFD2), Color(0xFF9D53FF)),
+        pair("sunset", "Rose and gold", Color(0xFFFF227C), Color(0xFFFFC338)),
+        pair("electric", "Blue and lime", Color(0xFF2585FF), Color(0xFFCAFF38)),
+        pair("aurora", "Cyan and pink", Color(0xFF00E5FF), Color(0xFFFF3DAA))
+    )
+    val all = listOf(seafoam, ember, ice, mono, moss) + mixes
 
     fun custom(low: Color, mid: Color, high: Color) = VizTheme("custom", "Mix", listOf(low, mid, high), mid)
 

@@ -73,6 +73,14 @@ jobs:
             -PlumenAbi=arm64-v8a \
             :app:testDebugUnitTest \
             :app:assembleDebug
+          python3 - <<'PYKEY'
+          import os, zipfile, re
+          key = os.environ["BITDRIFT_SDK_KEY"].encode()
+          with zipfile.ZipFile("app/build/outputs/apk/debug/app-debug.apk") as apk:
+              if not any(key in apk.read(n) for n in apk.namelist() if re.fullmatch(r"classes[0-9]*[.]dex", n)):
+                  raise SystemExit("Bitdrift SDK key absent from DEX")
+          print("Bitdrift SDK key matches build secret")
+          PYKEY
 
       - name: Verify APK, shaders, libraries, and metadata
         shell: bash

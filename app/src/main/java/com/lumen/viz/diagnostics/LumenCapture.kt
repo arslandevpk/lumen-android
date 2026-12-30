@@ -27,6 +27,9 @@ internal object LumenCapture {
     @Volatile private var engine = "unknown"
     private val born = SystemClock.elapsedRealtime()
 
+    @Volatile var captureStatus = "SDK key missing"
+        private set
+
     fun start(app: Application) {
         if (BuildConfig.BITDRIFT_SDK_KEY.isNotBlank()) initBitdrift(app)
         event("lumen_start", mapOf("android_api" to android.os.Build.VERSION.SDK_INT))
@@ -43,7 +46,11 @@ internal object LumenCapture {
             )
             // Successful SDK startup is independent of session URL availability.
             started = true
-        }.onFailure { Log.w("LumenCapture", "Bitdrift initialization unavailable") }
+            captureStatus = "SDK started · Automatic capture"
+        }.onFailure {
+            captureStatus = "SDK initialization failed · " + it.javaClass.simpleName
+            Log.w("LumenCapture", captureStatus)
+        }
     }
 
     fun isBitdriftStarted(): Boolean = started

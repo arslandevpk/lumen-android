@@ -117,7 +117,9 @@ private class MilkdropView(context: Context, entry: Entry, private val onFailure
         private var renderedFrames = 0L
         private var nativePcmSubmissionCount = 0L
 
+        private var gradient = MilkGradient()
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+            gradient = MilkGradient()
             handle = try {
                 val path = presetPath ?: run {
                     val asset = requireNotNull(bundledAsset)
@@ -184,6 +186,7 @@ private class MilkdropView(context: Context, entry: Entry, private val onFailure
             }
             lastAudio = audio
             MilkdropNative.render(handle, pcm, if (audio?.right == null) 1 else 2)
+            gradient.draw(width, height)
             if (pcm != null) nativePcmSubmissionCount++
             health.drawn(presetTag)
             renderedFrames++

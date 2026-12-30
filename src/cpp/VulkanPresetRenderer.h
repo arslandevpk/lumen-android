@@ -11,6 +11,7 @@
 #include <vulkan/vulkan.h>
 class VulkanPresetRenderer final {
 public:
+  uint32_t mixColors[2]{};
   VulkanPresetRenderer();
   ~VulkanPresetRenderer();
 
