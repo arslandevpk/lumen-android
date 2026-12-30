@@ -9,6 +9,10 @@ internal class MilkSampleCursor {
     private var source = ""
     private var rate = 0f
     private var end = 0L
+    var clampedDeltas = 0L
+        private set
+    var duplicates = 0L
+        private set
 
     fun reset() {
         clock.reset()
@@ -30,10 +34,11 @@ internal class MilkSampleCursor {
         }
         val count = when {
             next <= 0L -> clock.count(now, rate.toInt(), available)
-            next == end -> return null
+            next == end -> { duplicates++; return null }
             end == 0L -> minOf(available, (rate / 120f).toInt().coerceAtLeast(1), next.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
             else -> minOf(next - end, available.toLong()).toInt()
         }
+        if (end > 0 && next - end > available) clampedDeltas++
         end = next
         if (count == 0) return null
         val start = left.size - count

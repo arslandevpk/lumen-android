@@ -1,5 +1,6 @@
 package com.lumen.viz.audio
 
+import com.lumen.viz.diagnostics.LumenTelemetry
 import com.lumen.viz.diagnostics.LumenCapture
 import android.annotation.SuppressLint
 import android.content.Context
@@ -162,8 +163,11 @@ class AudioEngine(private val context: Context) {
     }
 
     /** Returns null on success, or an error message for the UI. */
+    @Volatile private var pendingSource: AudioSource? = null
+
     fun start(src: AudioSource, fileUri: Uri? = null): String? {
         val err = startSource(src, fileUri)
+        pendingSource = if (err == null) src else null
         LumenCapture.event("audio_start", mapOf(
             "source" to src.name, "status" to if (err == null) "started" else "failed"
         ), failure = err != null)
@@ -331,14 +335,21 @@ class AudioEngine(private val context: Context) {
             peak < .01f -> "low_signal"
             else -> "active"
         }
-        LumenCapture.event("audio_analysis_health", mapOf(
-            "source" to input.name, "status" to state,
-            "sample_age_ms" to age.toString(), "sample_rate" to frame.sampleRateHz.toString(),
-            "fft_size" to (frame.effectiveFftSize ?: 0).toString(),
-            "analysis_hz" to (ticks * 1000L / elapsed).toString(),
-            "slow_ticks_50ms" to slowTicks.toString(), "peak_pct" to (peak * 100).toInt().toString(),
-            "gain_x100" to (gain * 100).toInt().toString()
-        ), warning = state == "no_samples" || state == "stale_samples" || slowTicks > 5)
+        val slowCount = slowTicks
+        val tickCount = ticks
+        val peakValue = peak
+        val rate = frame.sampleRateHz
+        val fft = frame.effectiveFftSize ?: 0
+        LumenTelemetry.enqueue {
+            LumenCapture.event("audio_analysis_health", mapOf(
+                "source" to input.name, "status" to state,
+                "sample_age_ms" to age.toString(), "sample_rate" to rate.toString(),
+                "fft_size" to fft.toString(),
+                "analysis_hz" to (tickCount * 1000L / elapsed).toString(),
+                "slow_ticks_50ms" to slowCount.toString(), "peak_pct" to (peakValue * 100).toInt().toString(),
+                "gain_x100" to (gain * 100).toInt().toString()
+            ), warning = state == "no_samples" || state == "stale_samples" || slowCount > 5)
+        }
         windowStart = now
         ticks = 0
         slowTicks = 0
@@ -358,6 +369,18 @@ class AudioEngine(private val context: Context) {
         lastFrameMs = nowMs
         val sourceFrame = if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
         else render(nowMs, sens, milkdrop)
+        if (!idle && pendingSource == source && (source == AudioSource.DEMO || sourceFrame.sampleRateHz > 0)) {
+            val selected = source
+            pendingSource = null
+            val channels = when (selected) {
+                AudioSource.FILE -> 1
+                AudioSource.DEMO -> 0
+                else -> captureChannelCount
+            }
+            val rate = sourceFrame.sampleRateHz
+            val fft = sourceFrame.effectiveFftSize ?: 0
+            LumenTelemetry.enqueue { LumenTelemetry.onAudioSourceChanged(selected.name, rate, channels, fft) }
+        }
         reportHealth(sourceFrame, nowMs, sens)
         // The capture thread can advance during FFT analysis. Use the IDs
         // copied with this PCM window, even when diagnostics are disabled.
@@ -365,6 +388,7 @@ class AudioEngine(private val context: Context) {
         if (!DiagnosticsSession.isActive()) {
             if (audio == null) return sourceFrame
             return sourceFrame.copy(milkdropAudio = audio.copy(
+                sensitivity = sens, intensity = sourceFrame.intensity,
                 sourceName = source.name,
                 sampleStartId = maxOf(sourceFrame.sampleStartId, sourceFrame.sampleEndId - audio.left.size),
                 sampleEndId = sourceFrame.sampleEndId,

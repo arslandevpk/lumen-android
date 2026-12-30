@@ -4,7 +4,8 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("sh.measure.android.gradle") version "0.15.0"
+    // Disabled: id("sh.measure.android.gradle") version "0.15.0"
+    id("io.sentry.android.gradle") version "5.8.0"
 }
 
 val bitdriftKey = providers.environmentVariable("BITDRIFT_SDK_KEY").orNull
@@ -98,10 +99,11 @@ android {
 }
 
 dependencies {
-    implementation("com.posthog:posthog-android:4.+")
+    // Disabled: implementation("com.posthog:posthog-android:4.+")
+    implementation("io.sentry:sentry-android:8.14.0")
     implementation("io.bitdrift:capture:0.53.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.1") // Logger.start exposes HttpUrl
-    implementation("sh.measure:measure-android:0.24.1")
+    // Disabled: implementation("sh.measure:measure-android:0.24.1")
     implementation("com.google.oboe:oboe:1.10.0")
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("org.tukaani:xz:1.10")
@@ -122,4 +124,18 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+sentry {
+    org.set("eaglenet")
+    projectName.set("lumen")
+    val token = providers.environmentVariable("SENTRY_AUTH_TOKEN")
+    authToken.set(token)
+    val upload = !token.orNull.isNullOrBlank()
+    uploadNativeSymbols.set(upload)
+    autoUploadNativeSymbols.set(upload)
+    includeProguardMapping.set(upload)
+    autoUploadProguardMapping.set(upload)
+    autoInstallation { enabled.set(false) }
+    tracingInstrumentation { enabled.set(false) }
 }

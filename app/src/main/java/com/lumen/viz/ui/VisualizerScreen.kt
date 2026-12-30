@@ -473,7 +473,7 @@ fun VisualizerScreen(
 
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val enabled = manualColors
-                    val diameter = ((maxWidth - 27.dp) / 10f).coerceAtMost(36.dp)
+                    val diameter = ((maxWidth - 36.dp) / 10f).coerceAtMost(32.dp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically) {
                         (Themes.all + listOf<VizTheme?>(null)).forEach { t ->
@@ -482,10 +482,10 @@ fun VisualizerScreen(
                             val paint = when {
                                 !enabled -> Brush.horizontalGradient(listOf(Color.DarkGray, Color.DarkGray))
                                 t == null -> Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red))
-                                t in Themes.mixes -> Brush.linearGradient(listOf(t.stops.first(), t.stops.last()))
+                                t in Themes.mixes -> Brush.horizontalGradient(0f to t.stops.first(), 0.47f to t.stops.first(), 0.53f to t.stops.last(), 1f to t.stops.last())
                                 else -> Brush.linearGradient(listOf(t.stops[1], t.stops[1]))
                             }
-                            Box(Modifier.size(diameter).clip(CircleShape).background(paint)
+                            Box(Modifier.size(if (t == null) diameter + 4.dp else diameter).clip(CircleShape).background(paint)
                                 .border(if (chosen) 2.dp else 1.dp, if (chosen) FG else Color(0x33FFFFFF), CircleShape)
                                 .clickable(enabled = enabled, role = Role.Button, onClickLabel = t?.name ?: "Colour wheel") {
                                     wheelOpen = t == null && (themeId != id || !wheelOpen)

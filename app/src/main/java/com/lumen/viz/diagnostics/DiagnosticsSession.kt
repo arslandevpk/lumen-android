@@ -228,8 +228,14 @@ object DiagnosticsSession {
         event("recording_started", mapOf("video" to session.videoStarted.toString()))
     }
 
+    private val mirroredEvents = setOf("app_resumed", "app_backgrounded", "permission_result", "media_projection_consent_result", "audio_source_requested", "audio_source_applied", "audio_read_error", "renderer_error", "file_playback_toggled", "hdr_glow_changed", "fft_size_applied", "display_mode_requested")
+
     fun event(name: String, fields: Map<String, String> = emptyMap()) {
-        LumenCapture.fromLocalEvent(name, fields)
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            LumenCapture.fromLocalEvent(name, fields)
+        } else if (name in mirroredEvents) {
+            LumenTelemetry.enqueue { LumenCapture.fromLocalEvent(name, fields) }
+        }
         val session = active.get() ?: return
         val now = System.nanoTime()
         val obj = JSONObject()

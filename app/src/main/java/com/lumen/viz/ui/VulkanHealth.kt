@@ -49,22 +49,35 @@ internal class VulkanHealth {
             spectrum = maxOf(spectrum, gpu[4])
         }
         if (time - start < 5_000_000_000L) return
-        val status = when {
-            submitted == lastFrame -> "no_submissions"
-            real == 0 -> "no_pcm"
-            dropped > 0 -> "overflow"
-            padding > real -> "underflow"
-            spectrum < .01f -> "low_signal"
-            else -> "active"
+        val w_real = real
+        val w_padding = padding
+        val w_dropped = dropped
+        val w_frames = frames
+        val w_spectrum = spectrum
+        val w_pulse = pulse
+        val w_intensity = intensity
+        val w_start = start
+        val w_lastFrame = lastFrame
+        val w_rate = audio.sampleRateHz
+        val w_gain = gpu[1]
+        main.post {
+            val status = when {
+                submitted == w_lastFrame -> "no_submissions"
+                w_real == 0 -> "no_pcm"
+                w_dropped > 0 -> "overflow"
+                w_padding > w_real -> "underflow"
+                w_spectrum < .01f -> "low_signal"
+                else -> "active"
+            }
+            report("vulkan_audio_health", preset, status, mapOf(
+                "window_ms" to ((time-w_start)/1_000_000).toInt(),
+                "sample_rate" to w_rate, "real_samples" to w_real,
+                "padded_samples" to w_padding, "dropped_samples" to w_dropped.toInt(),
+                "render_calls" to w_frames, "gpu_submits" to submitted-w_lastFrame,
+                "gain_x100" to (w_gain*100).toInt(), "beat_pct" to (w_pulse*100).toInt(),
+                "intensity_pct" to (w_intensity*100).toInt(), "spectrum_pct" to (w_spectrum*100).toInt()
+            ))
         }
-        report("vulkan_audio_health", preset, status, mapOf(
-            "window_ms" to ((time-start)/1_000_000).toInt(),
-            "sample_rate" to audio.sampleRateHz, "real_samples" to real,
-            "padded_samples" to padding, "dropped_samples" to dropped.toInt(),
-            "render_calls" to frames, "gpu_submits" to submitted-lastFrame,
-            "gain_x100" to (gpu[1]*100).toInt(), "beat_pct" to (pulse*100).toInt(),
-            "intensity_pct" to (intensity*100).toInt(), "spectrum_pct" to (spectrum*100).toInt()
-        ))
         start = time
         lastFrame = submitted
         clearWindow()

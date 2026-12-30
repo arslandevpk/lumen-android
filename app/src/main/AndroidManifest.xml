@@ -14,12 +14,15 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Theme.Lumen">
+        <meta-data android:name="io.sentry.auto-init" android:value="false" />
+        <!-- Disabled legacy telemetry
         <meta-data
             android:name="sh.measure.android.API_KEY"
             android:value="msrsh_8c3b26f74496a340ec435b44044ebc59e7bc8995fc665cd4d09ad9d527a4556c_f5d399f7" />
         <meta-data
             android:name="sh.measure.android.API_URL"
             android:value="https://ingest.measure.sh" />
+        -->
 
         <activity
             android:name=".MainActivity"

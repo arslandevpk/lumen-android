@@ -5,11 +5,13 @@ import android.util.Log
 import android.os.Looper
 import android.os.Handler
 import android.os.SystemClock
+/* Disabled
 import com.posthog.PostHog
 import sh.measure.android.Measure
 import sh.measure.android.attributes.AttributeValue
 import sh.measure.android.attributes.IntAttr
 import sh.measure.android.attributes.StringAttr
+*/
 import com.lumen.viz.BuildConfig
 import io.bitdrift.capture.Capture.Logger
 import io.bitdrift.capture.Configuration
@@ -110,6 +112,7 @@ internal object LumenCapture {
             "severity" to if (failure) "error" else if (warning) "warning" else "info"
         ) + fields
         main.post {
+            /* Disabled
             runCatching { PostHog.capture(name, properties = values) }
                 .onFailure { Log.w("LumenCapture", "PostHog dispatch failed") }
             runCatching {
@@ -119,6 +122,7 @@ internal object LumenCapture {
                 }
                 Measure.trackEvent(name, attrs)
             }.onFailure { Log.w("LumenCapture", "Measure dispatch failed") }
+            */
             if (started) runCatching {
                 val tags = values.mapValues { it.value.toString() }
                 when {

@@ -16,18 +16,18 @@ object Themes {
         listOf(Color(0xFFFFE27A), Color(0xFFFF4D1F), Color(0xFFB0004A)), Color(0xFFFF5A1F))
     val ice = VizTheme("ice", "Ice",
         listOf(Color(0xFFD6F4FF), Color(0xFF1FA8FF), Color(0xFF2236FF)), Color(0xFF2FC4FF))
-    val mono = VizTheme("mono", "Mono",
-        listOf(Color(0xFFFFFFFF), Color(0xFFB8B8C2), Color(0xFF45454F)), Color(0xFFFFFFFF))
+    val mono = VizTheme("mono", "Yellow",
+        listOf(Color(0xFFFFF7B0), Color(0xFFFFD928), Color(0xFFB87B00)), Color(0xFFFFE45C))
     val moss = VizTheme("moss", "Moss",
         listOf(Color(0xFFE2FF8A), Color(0xFF3EF25A), Color(0xFF00803A)), Color(0xFF6CFF4A))
 
     private fun pair(id: String, name: String, a: Color, b: Color) =
         VizTheme(id, name, listOf(a, androidx.compose.ui.graphics.lerp(a,b,.5f), b), b)
     val mixes = listOf(
-        pair("lagoon", "Mint and violet", Color(0xFF28FFD2), Color(0xFF9D53FF)),
-        pair("sunset", "Rose and gold", Color(0xFFFF227C), Color(0xFFFFC338)),
-        pair("electric", "Blue and lime", Color(0xFF2585FF), Color(0xFFCAFF38)),
-        pair("aurora", "Cyan and pink", Color(0xFF00E5FF), Color(0xFFFF3DAA))
+        pair("lagoon", "Lavender and coral", Color(0xFFB69CFF), Color(0xFFFF806E)),
+        pair("sunset", "Magenta and peach", Color(0xFFCE32B8), Color(0xFFFFB49A)),
+        pair("electric", "Indigo and aqua", Color(0xFF6545D8), Color(0xFF89E9F8)),
+        pair("aurora", "Plum and silver", Color(0xFF923B83), Color(0xFFD5DCEB))
     )
     val all = listOf(seafoam, ember, ice, mono, moss) + mixes
 

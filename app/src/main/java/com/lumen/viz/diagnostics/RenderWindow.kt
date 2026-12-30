@@ -9,6 +9,26 @@ internal class RenderWindow(private val backend: String) {
     private var slow = 0
     private var longest = 0L
 
+    // One outstanding snapshot per renderer, no frame-time SDK calls or map allocations.
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val pending = java.util.concurrent.atomic.AtomicBoolean()
+    private var reportTag = ""
+    private var reportFrames = 0
+    private var reportSlow = 0
+    private var reportLongest = 0L
+    private var reportDuration = 0L
+    private val publish = Runnable {
+        try {
+            LumenCapture.event("render_health", mapOf(
+                "preset" to reportTag, "backend" to backend, "draws" to reportFrames,
+                "draw_hz" to (reportFrames * 1_000_000_000L / reportDuration).toInt(),
+                "slow_frames" to reportSlow, "max_gap_ms" to (reportLongest / 1_000_000L).toInt()
+            ), warning = reportSlow > 5)
+        } finally {
+            pending.set(false)
+        }
+    }
+
     fun drawn(preset: String) {
         val now = System.nanoTime()
         val gap = now - previous
@@ -23,11 +43,14 @@ internal class RenderWindow(private val backend: String) {
         longest = maxOf(longest, gap)
         val duration = now - since
         if (duration < 5_000_000_000L) return
-        LumenCapture.event("render_health", mapOf(
-            "preset" to preset, "backend" to backend, "draws" to frames,
-            "draw_hz" to (frames * 1_000_000_000L / duration).toInt(),
-            "slow_frames" to slow, "max_gap_ms" to (longest / 1_000_000L).toInt()
-        ), warning = slow > 5)
+        if (pending.compareAndSet(false, true)) {
+            reportTag = preset
+            reportFrames = frames
+            reportSlow = slow
+            reportLongest = longest
+            reportDuration = duration
+            if (!main.post(publish)) pending.set(false)
+        }
         reset(now)
     }
 

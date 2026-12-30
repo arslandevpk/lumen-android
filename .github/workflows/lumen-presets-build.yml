@@ -93,6 +93,7 @@ jobs:
 
       - name: Run unit tests and assemble ARM64 debug APK
         env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           BITDRIFT_SDK_KEY: ${{ secrets.BITDRIFT_SDK_KEY }}
         shell: bash
         run: |
@@ -106,6 +107,12 @@ jobs:
           import os, zipfile, re
           key = os.environ["BITDRIFT_SDK_KEY"].encode()
           with zipfile.ZipFile("app/build/outputs/apk/debug/app-debug.apk") as apk:
+              dex = [apk.read(n) for n in apk.namelist() if re.fullmatch(r"classes[0-9]*[.]dex", n)]
+              for prefix in (b"Lcom/posthog/", b"Lsh/measure/"):
+                  if any(prefix in data for data in dex):
+                      raise SystemExit("Disabled SDK present in APK")
+              if not any(b"Lio/sentry/android/core/SentryAndroid;" in data for data in dex):
+                  raise SystemExit("Sentry missing")
               if not any(key in apk.read(n) for n in apk.namelist() if re.fullmatch(r"classes[0-9]*[.]dex", n)):
                   raise SystemExit("Bitdrift SDK key absent from DEX")
           print("Bitdrift SDK key matches build secret")

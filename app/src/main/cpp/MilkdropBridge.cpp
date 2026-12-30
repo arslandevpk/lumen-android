@@ -2,6 +2,8 @@
 #include <projectM-4/projectM.h>
 #include <GLES3/gl3.h>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <android/log.h>
 
 namespace {
@@ -11,23 +13,30 @@ projectm_handle renderer(jlong handle) {
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_lumen_viz_ui_MilkdropNative_create(JNIEnv* env, jobject, jstring presetPath) {
+Java_com_lumen_viz_ui_MilkdropNative_create(JNIEnv* env, jobject, jstring presetPath, jbyteArray error) {
     const char* path = env->GetStringUTFChars(presetPath, nullptr);
     if (!path) return 0;
     auto instance = projectm_create();
     if (instance) {
         projectm_set_mesh_size(instance, 24, 52);
         projectm_set_fps(instance, 120);
-        bool failed = false;
+        char failure[512] = {};
         projectm_set_preset_switch_failed_event_callback(instance,
             [](const char*, const char* message, void* data) {
-                *static_cast<bool*>(data) = true;
+                std::snprintf(static_cast<char*>(data), 512, "%s",
+                              message && *message ? message : "Preset load failed");
                 __android_log_print(ANDROID_LOG_ERROR, "LumenMilkdrop", "%s",
                                     message ? message : "Preset load failed");
-            }, &failed);
+            }, failure);
         projectm_load_preset_file(instance, path, false);
         projectm_set_preset_switch_failed_event_callback(instance, nullptr, nullptr);
-        if (failed) {
+        if (failure[0]) {
+            if (error) {
+                const auto length = static_cast<jsize>(std::strlen(failure));
+                const auto capacity = env->GetArrayLength(error);
+                env->SetByteArrayRegion(error, 0, length < capacity ? length : capacity,
+                                        reinterpret_cast<const jbyte*>(failure));
+            }
             projectm_destroy(instance);
             instance = nullptr;
         }

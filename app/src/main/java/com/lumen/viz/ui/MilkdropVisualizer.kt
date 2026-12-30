@@ -21,6 +21,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.lumen.viz.audio.MilkdropAudio
 import com.lumen.viz.diagnostics.DiagnosticsSession
+import com.lumen.viz.diagnostics.LumenTelemetry
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
@@ -110,14 +111,26 @@ private class MilkdropView(context: Context, entry: Entry, private val onFailure
         private var handle = 0L
         private var rendered = false
         private var lastAudio: MilkdropAudio? = null
-        private val cursor = MilkSampleCursor()
+        private var cursor = MilkSampleCursor()
         private var width = 0
         private var height = 0
         private val health = com.lumen.viz.diagnostics.RenderWindow("projectm")
         private var renderedFrames = 0L
         private var nativePcmSubmissionCount = 0L
 
+        private var firstNs = 0L
+        private var previousNs = 0L
+        private var slowGaps = 0L
+        private var duplicateFrames = 0L
+        private var agesNs = 0.0
+        private var ages = 0L
+        private var intensitySum = 0.0
+        private var audioFrames = 0L
+        private var lastSource = "unknown"
+        private var lastSensitivity = 0f
+
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+            val error = ByteArray(512)
             handle = try {
                 val path = presetPath ?: run {
                     val asset = requireNotNull(bundledAsset)
@@ -127,7 +140,7 @@ private class MilkdropView(context: Context, entry: Entry, private val onFailure
                     }
                     preset.absolutePath
                 }
-                MilkdropNative.create(path)
+                MilkdropNative.create(path, error)
             } catch (e: java.io.IOException) {
                 android.util.Log.e("LumenMilkdrop", "Unable to prepare $presetTag", e)
                 0L
@@ -136,6 +149,16 @@ private class MilkdropView(context: Context, entry: Entry, private val onFailure
                 0L
             }
             val failed = handle == 0L
+            if (failed) {
+                val gpu = android.opengl.GLES30.glGetString(android.opengl.GLES30.GL_RENDERER) ?: "unknown"
+                LumenTelemetry.enqueue {
+                    // Never send filenames, shader text or arbitrary imported preset strings.
+                    val message = error.decodeToString().lowercase()
+                    val reason = listOf("shader", "compile", "link", "syntax", "parse", "texture", "file")
+                        .firstOrNull { it in message } ?: "initialization"
+                    LumenTelemetry.onPresetLoadFailed(presetTag, reason, gpu)
+                }
+            }
             if (DiagnosticsSession.isActive()) {
                 DiagnosticsSession.event("renderer_initialized", mapOf(
                     "preset" to presetTag,
@@ -170,6 +193,21 @@ private class MilkdropView(context: Context, entry: Entry, private val onFailure
                 audio == null -> { cursor.reset(); null }
                 audio === lastAudio -> null
                 else -> cursor.take(audio, System.nanoTime())
+            }
+            val now = System.nanoTime()
+            if (firstNs == 0L) firstNs = now
+            if (previousNs != 0L && now - previousNs > 50_000_000L) slowGaps++
+            previousNs = now
+            if (audio != null) {
+                if (audio === lastAudio) duplicateFrames++
+                lastSource = audio.sourceName
+                lastSensitivity = audio.sensitivity
+                intensitySum += audio.intensity
+                audioFrames++
+                if (audio.sampleCapturedAtNs in 1L..now) {
+                    agesNs += now - audio.sampleCapturedAtNs
+                    ages++
+                }
             }
             lastAudio = audio
             MilkdropNative.render(handle, pcm, if (audio?.right == null) 1 else 2)
@@ -227,6 +265,35 @@ private class MilkdropView(context: Context, entry: Entry, private val onFailure
         }
 
         fun release() {
+            if (renderedFrames > 0) {
+                val fps = if (previousNs > firstNs)
+                    (renderedFrames - 1) * 1e9f / (previousNs - firstNs) else 0f
+                val age = if (ages > 0) (agesNs / ages / 1e6).toFloat() else -1f
+                val intensity = (intensitySum / maxOf(audioFrames, 1L)).toFloat()
+                val gaps = slowGaps
+                val submitted = nativePcmSubmissionCount
+                val duplicates = duplicateFrames + cursor.duplicates
+                val clamps = cursor.clampedDeltas
+                val sensitivity = lastSensitivity
+                val source = lastSource
+                LumenTelemetry.enqueue {
+                    LumenTelemetry.reportSessionSummary(presetTag, source, fps, gaps,
+                        submitted, age, clamps, duplicates, sensitivity, intensity)
+                }
+            }
+            renderedFrames = 0L
+            firstNs = 0L
+            previousNs = 0L
+            slowGaps = 0L
+            nativePcmSubmissionCount = 0L
+            duplicateFrames = 0L
+            agesNs = 0.0
+            ages = 0L
+            audioFrames = 0L
+            intensitySum = 0.0
+            lastSource = "unknown"
+            lastSensitivity = 0f
+            cursor = MilkSampleCursor()
             if (handle != 0L) MilkdropNative.destroy(handle)
             handle = 0L
         }
@@ -238,7 +305,7 @@ private object MilkdropNative {
         System.loadLibrary("lumen_milkdrop")
     }
 
-    external fun create(presetPath: String): Long
+    external fun create(presetPath: String, error: ByteArray): Long
     external fun resize(handle: Long, width: Int, height: Int)
     external fun render(handle: Long, pcm: FloatArray?, channels: Int)
     external fun destroy(handle: Long)
