@@ -286,12 +286,12 @@ class IntroLogoScene {
                 int i = int(t);
                 float f = fract(t);
                 vec3 cols[6];
-                cols[0] = vec3(0.12, 0.29, 0.80);
-                cols[1] = vec3(0.20, 0.48, 1.0);
-                cols[2] = vec3(0.28, 0.74, 1.0);
-                cols[3] = vec3(0.57, 0.88, 1.0);
-                cols[4] = vec3(0.83, 0.95, 1.0);
-                cols[5] = vec3(0.97, 0.99, 1.0);
+                cols[0] = vec3(0.04, 0.48, 0.96);
+                cols[1] = vec3(0.04, 0.80, 0.98);
+                cols[2] = vec3(0.34, 0.21, 0.94);
+                cols[3] = vec3(0.80, 0.08, 0.64);
+                cols[4] = vec3(0.97, 0.22, 0.38);
+                cols[5] = vec3(1.00, 0.70, 0.16);
                 return mix(cols[i], cols[i+1], f);
             }
 

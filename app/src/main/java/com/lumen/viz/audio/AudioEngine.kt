@@ -359,15 +359,19 @@ class AudioEngine(private val context: Context) {
         val sourceFrame = if (idle) Frame(FloatArray(BARS), FloatArray(WAVE) { 0.5f })
         else render(nowMs, sens, milkdrop)
         reportHealth(sourceFrame, nowMs, sens)
-        if (!DiagnosticsSession.isActive()) return sourceFrame
-        val sampleRange = if (idle) Triple(0L, 0L, 0L) else when {
-            source == AudioSource.MIC || source == AudioSource.INTERNAL ->
-                synchronized(lock) { Triple(latestSampleStartId, latestSampleEndId, latestSampleCaptureNs) }
-            source == AudioSource.FILE -> Triple(
-                sourceFrame.sampleStartId, sourceFrame.sampleEndId, sourceFrame.sampleCapturedAtNs,
-            )
-            else -> Triple(0L, 0L, 0L)
+        // The capture thread can advance during FFT analysis. Use the IDs
+        // copied with this PCM window, even when diagnostics are disabled.
+        val audio = sourceFrame.milkdropAudio
+        if (!DiagnosticsSession.isActive()) {
+            if (audio == null) return sourceFrame
+            return sourceFrame.copy(milkdropAudio = audio.copy(
+                sourceName = source.name,
+                sampleStartId = maxOf(sourceFrame.sampleStartId, sourceFrame.sampleEndId - audio.left.size),
+                sampleEndId = sourceFrame.sampleEndId,
+                sampleCapturedAtNs = sourceFrame.sampleCapturedAtNs,
+            ))
         }
+        val sampleRange = Triple(sourceFrame.sampleStartId, sourceFrame.sampleEndId, sourceFrame.sampleCapturedAtNs)
         val inputImplementation = when {
             idle -> "silence_substitution"
             source == AudioSource.MIC || source == AudioSource.INTERNAL ->
@@ -411,7 +415,7 @@ class AudioEngine(private val context: Context) {
             milkdropAudio = sourceFrame.milkdropAudio?.copy(
                 analysisFrameId = analysisCounter.get(),
                 sourceName = source.name,
-                sampleStartId = sampleRange.first,
+                sampleStartId = maxOf(sampleRange.first, sampleRange.second - sourceFrame.milkdropAudio.left.size),
                 sampleEndId = sampleRange.second,
                 requestedFftSize = fftSize,
                 effectiveFftSize = sourceFrame.effectiveFftSize ?: 0,
@@ -434,7 +438,13 @@ class AudioEngine(private val context: Context) {
             val n = fftSize
             val internal = source == AudioSource.INTERNAL
             val stereo = captureChannelCount == 2
+            val startId: Long
+            val endId: Long
+            val capturedNs: Long
             val (left, right) = synchronized(lock) {
+                startId = latestSampleStartId
+                endId = latestSampleEndId
+                capturedNs = latestSampleCaptureNs
                 val count = min(n, latestSampleCount)
                 latestLeft.copyOf(count) to if (stereo) latestRight.copyOf(count) else null
             }
@@ -449,7 +459,7 @@ class AudioEngine(private val context: Context) {
                         "intensity=${frame.intensity}",
                 )
             }
-            frame
+            frame.copy(sampleStartId = startId, sampleEndId = endId, sampleCapturedAtNs = capturedNs)
         }
         AudioSource.FILE -> if (isPlaying()) fileFrame(sens, milkdrop) else silentFrame()
     }
@@ -816,14 +826,14 @@ class AudioEngine(private val context: Context) {
         }
         val captureNow = System.nanoTime()
         val rate = effect.samplingRate / 1000
-        synchronized(lock) {
-            pcmSink?.let { sink ->
-                val fresh = fileClock.count(captureNow, rate, samples.size)
-                if (fresh > 0) sink.submitPcm(samples, samples.size - fresh, fresh, rate)
-            }
+        // Visualizer snapshots overlap. Advance by the estimated fresh tail,
+        // never by the entire snapshot on every display callback.
+        val sampleEndId = synchronized(lock) {
+            val fresh = fileClock.count(captureNow, rate, samples.size)
+            if (fresh > 0) pcmSink?.submitPcm(samples, samples.size - fresh, fresh, rate)
+            visualizerSampleCounter.addAndGet(fresh.toLong())
         }
-        val sampleEndId = visualizerSampleCounter.addAndGet(samples.size.toLong())
-        val sampleStartId = sampleEndId - samples.size
+        val sampleStartId = (sampleEndId - samples.size).coerceAtLeast(0L)
         if (DiagnosticsSession.isActive() && captureNow - lastFileFrameDiagNs >= 100_000_000L) {
             lastFileFrameDiagNs = captureNow
             DiagnosticsSession.event("file_visualizer_sample", mapOf(

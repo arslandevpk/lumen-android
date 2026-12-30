@@ -110,16 +110,14 @@ private class MilkdropView(context: Context, entry: Entry, private val onFailure
         private var handle = 0L
         private var rendered = false
         private var lastAudio: MilkdropAudio? = null
-        private var lastAudioTime = 0L
+        private val cursor = MilkSampleCursor()
         private var width = 0
         private var height = 0
         private val health = com.lumen.viz.diagnostics.RenderWindow("projectm")
         private var renderedFrames = 0L
         private var nativePcmSubmissionCount = 0L
 
-        private var gradient = MilkGradient()
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-            gradient = MilkGradient()
             handle = try {
                 val path = presetPath ?: run {
                     val asset = requireNotNull(bundledAsset)
@@ -149,7 +147,7 @@ private class MilkdropView(context: Context, entry: Entry, private val onFailure
             post { if (isAttachedToWindow) onFailure(failed) }
             rendered = false
             lastAudio = null
-            lastAudioTime = 0L
+            cursor.reset()
         }
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -168,25 +166,13 @@ private class MilkdropView(context: Context, entry: Entry, private val onFailure
             val audio = pendingAudio.get()
             val diagnosticsActive = DiagnosticsSession.isActive()
             val renderStartNs = if (diagnosticsActive) System.nanoTime() else 0L
-            val now = System.nanoTime()
-            val pcm = if (audio != null && audio !== lastAudio) {
-                val elapsed = if (lastAudioTime == 0L) 1.0 / MILKDROP_FPS else (now - lastAudioTime) / 1e9
-                lastAudioTime = now
-                val count = (elapsed * audio.sampleRate).toInt().coerceIn(1, audio.left.size)
-                val start = audio.left.size - count
-                val right = audio.right
-                if (right == null) {
-                    audio.left.copyOfRange(start, audio.left.size)
-                } else {
-                    FloatArray(count * 2) { i -> if (i % 2 == 0) audio.left[start + i / 2] else right[start + i / 2] }
-                }
-            } else {
-                if (audio == null) lastAudioTime = 0L
-                null
+            val pcm = when {
+                audio == null -> { cursor.reset(); null }
+                audio === lastAudio -> null
+                else -> cursor.take(audio, System.nanoTime())
             }
             lastAudio = audio
             MilkdropNative.render(handle, pcm, if (audio?.right == null) 1 else 2)
-            gradient.draw(width, height)
             if (pcm != null) nativePcmSubmissionCount++
             health.drawn(presetTag)
             renderedFrames++

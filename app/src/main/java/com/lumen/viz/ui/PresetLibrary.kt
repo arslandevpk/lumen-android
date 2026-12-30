@@ -62,6 +62,12 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
         Entry("MILK_MODERN_TWIST", "Modern Twist", VizMode.REFLECTIONS, asset = "milk_modern_twist.milk"),
         Entry("MILK_SMOOTH_HYPNOTIC", "Smooth Hypnotic", VizMode.REFLECTIONS, asset = "milk_smooth_hypnotic.milk"),
         Entry("MILK_TILING_HYPERION_MIX", "Tiling (Hyperion Mix)", VizMode.REFLECTIONS, asset = "milk_tiling_hyperion_mix.milk"),
+        Entry("MILK_NEON_CATHEDRAL_TUNNEL", "Neon Cathedral Tunnel", VizMode.REFLECTIONS, asset = "milk_neon_cathedral_tunnel.milk"),
+        Entry("MILK_BRUTALIST_LASER_LATTICE", "Brutalist Laser Lattice", VizMode.REFLECTIONS, asset = "milk_brutalist_laser_lattice.milk"),
+        Entry("MILK_HARMONIC_MANDALA_KALEIDOSCOPE", "Harmonic Mandala Kaleidoscope", VizMode.REFLECTIONS, asset = "milk_harmonic_mandala_kaleidoscope.milk"),
+        Entry("MILK_SOLAR_LIQUID_ABYSS", "Solar Liquid Abyss", VizMode.REFLECTIONS, asset = "milk_solar_liquid_abyss.milk"),
+        Entry("MILK_AURORA_MAGNETIC_FIELD", "Aurora Magnetic Field", VizMode.REFLECTIONS, asset = "milk_aurora_magnetic_field.milk"),
+        Entry("MILK_OBSIDIAN_INK_AND_GOLD", "Obsidian Ink and Gold", VizMode.REFLECTIONS, asset = "milk_obsidian_ink_and_gold.milk"),
     )
     private fun metadata(item: Entry) = item.copy(
         favourite = prefs.getBoolean("fav."+item.id, false),

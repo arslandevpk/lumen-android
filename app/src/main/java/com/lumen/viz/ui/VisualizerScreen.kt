@@ -140,6 +140,7 @@ fun VisualizerScreen(
     val library: PresetLibrary = androidx.lifecycle.viewmodel.compose.viewModel()
     val active = library.current
     val mode = active.mode
+    val manualColors = !mode.usesVeloRenderer && mode != VizMode.REFLECTIONS
     val presetTag = if (active.file == null) active.id else "IMPORTED_MILK"
     val currentTag by rememberUpdatedState(presetTag)
     val vulkanAudioBridge = remember { VulkanAudioBridge() }
@@ -310,7 +311,7 @@ fun VisualizerScreen(
     ) {
         // Render at the available viewport size in both display modes.
         androidx.compose.runtime.SideEffect {
-            RenderMix.current = theme.takeIf { !mode.usesVeloRenderer && it in Themes.mixes }
+            RenderMix.current = theme.takeIf { manualColors && it in Themes.mixes }
         }
         val visualizerModifier = Modifier.fillMaxSize()
         when {
@@ -432,7 +433,7 @@ fun VisualizerScreen(
 
                 PresetControls(library)
 
-                if (!mode.usesVeloRenderer && themeId == "custom" && wheelOpen) {
+                if (manualColors && themeId == "custom" && wheelOpen) {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ColorWheel(
@@ -471,7 +472,7 @@ fun VisualizerScreen(
                 }
 
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val enabled = !mode.usesVeloRenderer
+                    val enabled = manualColors
                     val diameter = ((maxWidth - 27.dp) / 10f).coerceAtMost(36.dp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically) {
