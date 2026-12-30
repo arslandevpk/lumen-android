@@ -152,6 +152,21 @@ fun VisualizerScreen(
     var band by rememberSaveable { mutableStateOf(0) }
     var sensitivityStep by rememberSaveable { mutableStateOf(AudioResponse.NEUTRAL) }
     val sliderView = LocalView.current
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val sentrySession = remember(owner) { ManualSentrySession() }
+    androidx.compose.runtime.DisposableEffect(owner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) sentrySession.stop()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            sentrySession.stop()
+        }
+    }
+    LaunchedEffect(sentrySession, active.id, selected, sentrySession.tracing) {
+        sentrySession.selection(presetTag, selected.name)
+    }
     var captureMenu by rememberSaveable { mutableStateOf(false) }
     var showFft by remember { mutableStateOf(false) }
     var confirmExynosHdr by remember { mutableStateOf(false) }
@@ -538,7 +553,8 @@ fun VisualizerScreen(
             }
         }
 
-        val recording = diagnostics.state == DiagnosticsState.RECORDING
+        val recording = diagnostics.state == DiagnosticsState.RECORDING ||
+            sentrySession.replay || sentrySession.tracing
         val saving = diagnostics.state == DiagnosticsState.SAVING
         if (!intro && (showChrome || recording || saving)) {
             Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp)
@@ -639,6 +655,20 @@ fun VisualizerScreen(
                                 TextButton(onClick = onSaveDiagnostics) { Text("Save", color = ACCENT) }
                             }
                         }
+                        androidx.compose.material3.HorizontalDivider(color = BORDER)
+                        Text("Sentry", color = FG, fontSize = 15.sp)
+                        Text("Sends masked screen replay or performance timings to Sentry. No audio. Stops in background.",
+                            color = MUTED, fontSize = 12.sp)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Session replay", Modifier.weight(1f), color = FG)
+                            Switch(checked = sentrySession.replay, onCheckedChange = sentrySession::setReplayEnabled,
+                                enabled = android.os.Build.VERSION.SDK_INT >= 26)
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Performance tracing", Modifier.weight(1f), color = FG)
+                            Switch(checked = sentrySession.tracing, onCheckedChange = sentrySession::setTracingEnabled)
+                        }
+                        sentrySession.error?.let { Text(it, color = MUTED, fontSize = 12.sp) }
                         androidx.compose.material3.HorizontalDivider(color = BORDER)
                         Text("Bitdrift", color = FG, fontSize = 15.sp)
                         Text(LumenCapture.captureStatus,

@@ -100,7 +100,7 @@ android {
 
 dependencies {
     // Disabled: implementation("com.posthog:posthog-android:4.+")
-    implementation("io.sentry:sentry-android:8.14.0")
+    implementation("io.sentry:sentry-android:8.54.0")
     implementation("io.bitdrift:capture:0.53.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.1") // Logger.start exposes HttpUrl
     // Disabled: implementation("sh.measure:measure-android:0.24.1")

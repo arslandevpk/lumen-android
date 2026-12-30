@@ -37,7 +37,9 @@ internal object LumenTelemetry {
             options.isEnableNetworkEventBreadcrumbs = false
 
             // === 120 FPS / Free-tier protection ===
-            options.tracesSampleRate = 0.0
+            options.setTracesSampler { context ->
+                if (context.transactionContext.operation == "lumen.manual") 1.0 else 0.0
+            }
             options.profilesSampleRate = 0.0
             options.isEnableAutoActivityLifecycleTracing = false
             options.isEnableSystemEventBreadcrumbs = false
