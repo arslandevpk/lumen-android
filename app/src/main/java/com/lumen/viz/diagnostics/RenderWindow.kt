@@ -31,6 +31,7 @@ internal class RenderWindow(private val backend: String) {
 
     fun drawn(preset: String) {
         val now = System.nanoTime()
+        PresetMetrics.draw(backend, preset, now)
         val gap = now - previous
         previous = now
         if (tag != preset || since == 0L || gap > 2_000_000_000L) {

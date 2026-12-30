@@ -35,10 +35,19 @@ internal class ManualSentrySession {
             return
         }
         tracing = enabled
-        if (!enabled) finishInterval()
+        if (!enabled) {
+            com.lumen.viz.diagnostics.PresetMetrics.current?.let { annotate(it.snapshot()) }
+            finishInterval()
+        }
     }
 
-    private fun finishInterval() {
+    fun annotate(values: Map<String, String>) {
+        val trace = interval ?: return
+        runCatching { values.forEach { (key, value) -> trace.setData(key, value) } }
+            .onFailure { error = "Could not attach metrics." }
+    }
+
+    fun finishInterval() {
         val previous = interval
         interval = null
         runCatching { previous?.finish() }.onFailure { error = "Could not finish trace." }

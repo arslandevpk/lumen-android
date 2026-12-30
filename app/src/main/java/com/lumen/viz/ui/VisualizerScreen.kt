@@ -1,6 +1,7 @@
 package com.lumen.viz.ui
 
 import com.lumen.viz.diagnostics.LumenCapture
+import com.lumen.viz.diagnostics.PresetMetrics
 import com.lumen.viz.BuildConfig
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -154,19 +155,6 @@ fun VisualizerScreen(
     val sliderView = LocalView.current
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val sentrySession = remember(owner) { ManualSentrySession() }
-    androidx.compose.runtime.DisposableEffect(owner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) sentrySession.stop()
-        }
-        owner.lifecycle.addObserver(observer)
-        onDispose {
-            owner.lifecycle.removeObserver(observer)
-            sentrySession.stop()
-        }
-    }
-    LaunchedEffect(sentrySession, active.id, selected, sentrySession.tracing) {
-        sentrySession.selection(presetTag, selected.name)
-    }
     var captureMenu by rememberSaveable { mutableStateOf(false) }
     var showFft by remember { mutableStateOf(false) }
     var confirmExynosHdr by remember { mutableStateOf(false) }
@@ -198,6 +186,60 @@ fun VisualizerScreen(
         vulkanAudioBridge.setIntensity(sensNow * 0.5f)
     }
     val diagnostics by DiagnosticsSession.status.collectAsState()
+    val metrics = remember(active.id, selected, intro, owner) {
+        val (backend, key) = when {
+            mode.usesVulkanRenderer -> "vulkan" to mode.vulkanPreset().nativeId
+            mode.usesVeloRenderer -> "opengl" to mode.name
+            mode == VizMode.REFLECTIONS -> "projectm" to presetTag
+            else -> "canvas" to mode.name
+        }
+        PresetMetrics(presetTag, active.category, selected.name, backend, key)
+    }
+    androidx.compose.runtime.DisposableEffect(owner, metrics, sentrySession.tracing,
+        sentrySession.replay, diagnostics.state) {
+        fun begin() {
+            if (intro || PresetMetrics.current === metrics) return
+            PresetMetrics.current = metrics
+            sentrySession.selection(presetTag, selected.name)
+        }
+        fun end() {
+            if (PresetMetrics.current !== metrics) return
+            PresetMetrics.current = null
+            metrics.drain()?.let { values ->
+                sentrySession.annotate(values)
+                LumenCapture.event("session_summary", values)
+            }
+            sentrySession.finishInterval()
+        }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> begin()
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    end()
+                    sentrySession.stop()
+                }
+                else -> Unit
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            end()
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(sentrySession) {
+        onDispose { sentrySession.stop() }
+    }
+    LaunchedEffect(metrics) {
+        while (true) {
+            kotlinx.coroutines.delay(60_000L)
+            if (PresetMetrics.current === metrics) metrics.drain()?.let { values ->
+                sentrySession.annotate(values)
+                LumenCapture.event("session_summary", values)
+                sentrySession.selection(presetTag, selected.name)
+            }
+        }
+    }
     LaunchedEffect(diagnostics.state, active.id, intro, hdrEnabled) {
         if (DiagnosticsSession.isActive() && !intro && !mode.usesVeloRenderer && !mode.usesVulkanRenderer) {
             val projectM = mode == VizMode.REFLECTIONS
@@ -254,7 +296,7 @@ fun VisualizerScreen(
         if (error != null) LumenCapture.event("visualizer_status_error", warning = true)
     }
     LaunchedEffect(active.id, selected, intro) {
-        if (!intro) LumenCapture.selection(presetTag, selected.name, if (active.file != null) "Milk" else active.category)
+        if (!intro) LumenCapture.selection(presetTag, selected.name, active.category)
     }
     LaunchedEffect(diagnostics.state) {
         LumenCapture.event("diagnostic_session", mapOf("state" to diagnostics.state.name),
@@ -292,7 +334,10 @@ fun VisualizerScreen(
                         else -> AudioEngine.StereoAnalysis.NONE
                     },
                 )
-                DiagnosticsSession.recordAnalysis(
+                PresetMetrics.current?.analysis(System.nanoTime(), frame.sampleCapturedAtNs,
+                    frame.sampleEndId, frame.sampleRateHz, frame.effectiveFftSize ?: 0,
+                    sensNow, frame.intensity)
+                if (DiagnosticsSession.isActive()) DiagnosticsSession.recordAnalysis(
                     frame,
                     currentTag,
                     mapOf("theme" to themeId, "fullscreen" to fullscreen.toString()),
@@ -676,7 +721,7 @@ fun VisualizerScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             TextButton(onClick = {
                                 val available = LumenCapture.isBitdriftStarted()
-                                LumenCapture.event("lumen_issue_marker", mapOf(
+                                LumenCapture.event("lumen_issue_marker", metrics.snapshot() + mapOf(
                                     "fft_requested" to fftSize.toString(),
                                     "gain_x100" to (sensNow * 100).toInt().toString(),
                                     "signal_pct" to (frame.intensity * 100).toInt().toString(),

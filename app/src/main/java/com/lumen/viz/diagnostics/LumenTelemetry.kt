@@ -80,7 +80,35 @@ internal object LumenTelemetry {
         })
     }
 
-    // Call ONCE when switching preset, pausing, or closing the visualizer
+    // The shared capture bus only carries sanitized labels and aggregate counters.
+    fun observe(name: String, fields: Map<String, String>, failure: Boolean) {
+        if (!Sentry.isEnabled()) return
+        if (name == "lumen_selection") {
+            Sentry.configureScope { scope ->
+                for (key in listOf("preset", "engine", "source")) fields[key]?.let { scope.setTag(key, it) }
+            }
+        }
+        if (!failure && name != "session_summary" && name != "lumen_issue_marker") {
+            Sentry.addBreadcrumb(Breadcrumb.info(name).apply {
+                fields.forEach { (key, value) -> setData(key, value) }
+            })
+            return
+        }
+        Sentry.withScope { scope ->
+            scope.setTag("event_type", name)
+            fields.forEach { (key, value) ->
+                if (key in listOf("preset", "source", "engine", "backend", "screen")) scope.setTag(key, value)
+                else scope.setExtra(key, value)
+            }
+            Sentry.captureMessage("Lumen " + name, when {
+                failure -> SentryLevel.ERROR
+                name == "lumen_issue_marker" -> SentryLevel.WARNING
+                else -> SentryLevel.INFO
+            })
+        }
+    }
+
+    // Extra projectM-only counters complement the shared summary.
     fun reportSessionSummary(
         presetTag: String,
         source: String,
@@ -93,9 +121,13 @@ internal object LumenTelemetry {
         sensitivity: Float,
         avgIntensity: Float,
     ) {
+        LumenCapture.event("projectm_detail", mapOf(
+            "preset" to presetTag, "source" to source, "pcm_submissions" to pcmSubmissions,
+            "clamped_deltas" to clampedDeltas, "skipped_duplicates" to skippedDuplicates,
+        ))
         Sentry.withScope { scope ->
             scope.level = SentryLevel.INFO
-            scope.setTag("event_type", "session_summary")
+            scope.setTag("event_type", "projectm_detail")
             scope.setTag("preset", presetTag)
             scope.setTag("audio_source", source)
             scope.setExtra("avg_fps", avgFps.toString())

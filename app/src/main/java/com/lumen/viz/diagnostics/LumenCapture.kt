@@ -111,7 +111,15 @@ internal object LumenCapture {
             "uptime_s" to ((SystemClock.elapsedRealtime() - born) / 1000).toInt(),
             "severity" to if (failure) "error" else if (warning) "warning" else "info"
         ) + fields
+        // Persist only the active capture. Prefix prevents re-entering fromLocalEvent.
+        val session = DiagnosticsSession.activeSessionId()
         main.post {
+            val safe = values.mapValues { it.value.toString() }
+            if (session != null && session == DiagnosticsSession.activeSessionId()) {
+                runCatching { DiagnosticsSession.event("metric_" + name, safe) }
+            }
+            runCatching { LumenTelemetry.observe(name, safe, failure) }
+                .onFailure { Log.w("LumenCapture", "Sentry dispatch failed") }
             /* Disabled
             runCatching { PostHog.capture(name, properties = values) }
                 .onFailure { Log.w("LumenCapture", "PostHog dispatch failed") }
@@ -124,7 +132,7 @@ internal object LumenCapture {
             }.onFailure { Log.w("LumenCapture", "Measure dispatch failed") }
             */
             if (started) runCatching {
-                val tags = values.mapValues { it.value.toString() }
+                val tags = safe
                 when {
                     failure -> Logger.logError(fields = tags) { name }
                     warning -> Logger.logWarning(fields = tags) { name }

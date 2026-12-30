@@ -72,6 +72,7 @@ class VulkanRenderController(
     private val appAssets: AssetManager = context.applicationContext.assets
     private val mainHandler: Handler? = Looper.getMainLooper()?.let { Handler(it) }
     private val health = VulkanHealth()
+    private var localDrawCount = 0L
     private val stateMachine = VulkanLifecycleStateMachine(initialPreset)
     private val released = AtomicBoolean(false)
     private val teardownTimedOut = AtomicBoolean(false)
@@ -681,6 +682,7 @@ class VulkanRenderController(
         try {
             val mix = RenderMix.current
             VulkanNative.setMix(handle, mix?.stops?.first()?.toArgb() ?: 0, mix?.stops?.last()?.toArgb() ?: 0)
+            val drawStart = System.nanoTime()
             VulkanNative.render(
                 handle = handle,
                 monoPcm = audioFrame.pcm,
@@ -690,7 +692,21 @@ class VulkanRenderController(
                 sampleRateHz = audioFrame.sampleRateHz,
                 frameTimeNanos = timestamp,
             )
+            val drawEnd = System.nanoTime()
+            val tag = stateMachine.preset.nativeId
+            com.lumen.viz.diagnostics.PresetMetrics.draw("vulkan", tag, drawEnd)
             health.frame(stateMachine.preset, handle, timestamp, audioFrame)
+            if (com.lumen.viz.diagnostics.DiagnosticsSession.isActive()) {
+                com.lumen.viz.diagnostics.DiagnosticsSession.recordRender(
+                    0L, tag, "vulkan", drawStart, drawEnd - drawStart, stateMachine.width,
+                    stateMachine.height, audioFrame.intensity, ++localDrawCount)
+                com.lumen.viz.diagnostics.DiagnosticsSession.recordRendererInput(mapOf(
+                    "preset" to tag, "renderer" to "vulkan", "frameTimeNs" to timestamp.toString(),
+                    "sampleRateHz" to audioFrame.sampleRateHz.toString(),
+                    "realSamples" to audioFrame.realSampleCount.toString(),
+                    "paddedSamples" to audioFrame.silenceSampleCount.toString(),
+                    "droppedSamples" to audioFrame.droppedSamplesSinceLastFrame.toString()))
+            }
         } catch (t: Throwable) {
             handleNativeErrorOnThread(
                 code = VulkanErrorCode.RENDER_THREAD_FAILURE,

@@ -257,7 +257,7 @@ class AudioEngine(private val context: Context) {
 
     // ---- file playback controls (used by the transport bar) -----------------
 
-    fun isLive(): Boolean = record != null || player != null
+    fun isLive(): Boolean = record != null || player != null || (running && micReader?.isAlive == true)
 
     fun isPlaying(): Boolean = try { player?.isPlaying == true } catch (_: Exception) { false }
 

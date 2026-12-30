@@ -422,6 +422,7 @@ object DiagnosticsSession {
         val session = active.get() ?: return
         if (statusFlow.value.state == DiagnosticsState.SAVING) return
         statusFlow.value = DiagnosticsStatus(DiagnosticsState.SAVING, message = "Finishing audio and event logs…")
+        PresetMetrics.current?.let { event("capture_end_metrics", it.snapshot()) }
         event("session_stopping")
         synchronized(session) { session.accepting = false }
         Thread({
