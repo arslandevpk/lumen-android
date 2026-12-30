@@ -335,6 +335,7 @@ internal class PresetLibrary(private val app: Application) : AndroidViewModel(ap
                             require(uri.scheme == "content")
                             name = resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)
                                 ?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty()
+                            require(com.lumen.viz.PickerTypes.preset(name)) { "Only .milk or .zip files are allowed" }
                             when {
                                 name.endsWith(".zip",true) -> requireNotNull(resolver.openInputStream(uri)).use {
                                     MilkImport.archive(it,app.cacheDir,1000-attempted,::accept)

@@ -125,13 +125,7 @@ class MainActivity : ComponentActivity() {
     private val filePicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {}
-            LumenCapture.event("audio_file_selected")
-            openAudioFile(uri)
-        }
+        if (uri != null) openAudioFile(uri, persist = true)
     }
 
     private val trackPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
@@ -158,8 +152,11 @@ class MainActivity : ComponentActivity() {
                 contentResolver.query(media, arrayOf("_id", "_display_name"), "is_music != 0", null,
                     "_display_name COLLATE NOCASE ASC")?.use { cursor ->
                     buildList {
-                        while (cursor.moveToNext()) add((cursor.getString(1) ?: "Track") to
-                            android.content.ContentUris.withAppendedId(media, cursor.getLong(0)))
+                        while (cursor.moveToNext()) {
+                            val name = cursor.getString(1) ?: continue
+                            if (PickerTypes.track(name)) add(name to
+                                android.content.ContentUris.withAppendedId(media, cursor.getLong(0)))
+                        }
                     }
                 }
             }.getOrNull().orEmpty()
@@ -168,7 +165,6 @@ class MainActivity : ComponentActivity() {
                 if (tracks.isEmpty()) filePicker.launch(arrayOf("audio/*"))
                 else android.app.AlertDialog.Builder(this).setTitle("Tracks")
                     .setItems(tracks.map { it.first }.toTypedArray()) { _, i ->
-                        LumenCapture.event("audio_file_selected")
                         openAudioFile(tracks[i].second)
                     }
                     .setNeutralButton("Browse files") { _, _ -> filePicker.launch(arrayOf("audio/*")) }
@@ -177,10 +173,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    internal fun openAudioFile(uri: Uri) {
+    internal fun openAudioFile(uri: Uri, persist: Boolean = false) {
+        val name = runCatching {
+            if (uri.scheme == "file") uri.lastPathSegment else displayName(uri)
+        }.getOrNull().orEmpty()
+        if (!PickerTypes.track(name)) {
+            Toast.makeText(this, "Choose an audio file such as MP3, WAV, FLAC or M4A", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (persist) runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        LumenCapture.event("audio_file_selected")
         stopInternalCapture()
         fileUri = uri
-        fileName = if (uri.scheme == "file") uri.lastPathSegment ?: "Track" else displayName(uri)
+        fileName = name
         selected = AudioSource.FILE
         error = engine.start(AudioSource.FILE, uri)
         DiagnosticsSession.event("audio_source_applied", mapOf(

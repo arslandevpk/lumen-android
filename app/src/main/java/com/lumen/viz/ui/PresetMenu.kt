@@ -81,7 +81,7 @@ internal fun PresetMenu(lib: PresetLibrary, intro: Boolean) {
     SideEffect { visible = true }
     fun close() { visible = false; lib.open = false }
     Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        LibraryContent(lib, { close() }, { files.launch(arrayOf("*/*")) }, { folder.launch(null) }) {
+        LibraryContent(lib, { close() }, { files.launch(com.lumen.viz.PickerTypes.presets) }, { folder.launch(null) }) {
             exportId = it.id
             export.launch(it.name.replace('/','_')+".milk")
         }
@@ -142,7 +142,7 @@ private fun LibraryContent(lib: PresetLibrary, close: () -> Unit, files: () -> U
                     Text("Import")
                 }
                 DropdownMenu(expanded = popup == "import", onDismissRequest = { popup = "" }, containerColor = tile) {
-                    DropdownMenuItem(text = { Text("Choose presets or ZIP") }, onClick = { popup = ""; files() })
+                    DropdownMenuItem(text = { Text("Choose .milk or .zip files") }, onClick = { popup = ""; files() })
                     DropdownMenuItem(text = { Text("Import folder") }, onClick = { popup = ""; folder() })
                 }
             }
